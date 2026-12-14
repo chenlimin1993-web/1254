@@ -152,6 +152,13 @@ textarea.inp{min-height:70px;resize:vertical}
 .tc-key .kb{width:10px;height:10px;background:var(--wood)}.tc-key .ko{color:var(--green2);font-size:11px}.tc-key .km{width:7px;height:7px;background:var(--red)}
 .tc-day{margin-top:10px;padding:8px 12px;border:2px dashed var(--soft);border-radius:10px;font-size:13px;background:#fff}
 .tc-day>b{margin-right:8px}.tc-op{margin-top:6px}
+.eff .prov{font-style:normal;font-size:11.5px;font-weight:800;color:#a8650d;border:2px solid currentColor;border-radius:6px;padding:0 5px;margin-right:8px;background:var(--amberbg)}
+.rules{display:grid;gap:8px;margin-bottom:12px}
+.rules label{display:flex;align-items:center;gap:10px;justify-content:space-between;font-size:14px;font-weight:700}
+.rules .ru{display:flex;align-items:center;gap:6px;flex:none}
+.rules .inp{width:88px;min-height:38px;padding:4px 10px;text-align:right}
+.rules i{font-style:normal;color:var(--mute);width:18px}
+.item.sug .t2{color:var(--ink);font-weight:600}
 .steps{margin:0;padding-left:20px}
 .steps li{margin:6px 0}
 .chk{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;margin:6px 0;border:2px solid var(--soft);border-radius:10px;background:#fff}
@@ -2165,8 +2172,11 @@ async function importFiles(files) {
   if (moved) msgs.push(`按产品的活动名规则分好了 ${moved} 个活动`);
   if (acc.touched.size) await rebuildCday(acc.touched);
   if (acc.reports || acc.bulkAt) await saveCover(acc.bulkAt);
-  if (hasReports() && (acc.reports || acc.opsAdded)) {
+  if (hasReports() && (acc.reports || acc.opsAdded || acc.bulkAt)) {
     await computeEffects();
+    await computeSuggestions();
+    const sn = suggShown().length;
+    if (sn) msgs.push(`按 SOP 有 ${sn} 条建议，在"复盘建议"里看（手机上也有）`);
     const ready = ops().filter((o) => { const e = effOf(o.id); return e && e.data.status === 'ready'; }).length;
     const wait = ops().filter((o) => { const e = effOf(o.id); return e && e.data.status === 'wait'; }).length;
     if (ready || wait) msgs.push(`调整效果：${ready} 条已经能看前后对比${wait ? `，${wait} 条还在等后面几天的报表` : ''}`);
@@ -2408,7 +2418,12 @@ async function effectOf(o, n) {
   const res = RV.opEffect({ ...d, scope: wide }, rows, n, rd.until);
   if (!res.ready) return { status: 'wait', basis: ty, until: rd.until, wait: res.wait || 1 };
   const pick = (x) => ({ i: x.i, k: x.k, s: Math.round(x.s * 100) / 100, o: x.o, sa: Math.round(x.sa * 100) / 100 });
-  return { status: 'ready', basis: ty, until: rd.until, verdict: res.verdict, tone: toneOf(res.verdict), text: res.text, b: pick(res.before), a: pick(res.after), wide };
+  // a handful of orders says little either way (a keyword with a few clicks a day can go days without one)
+  let verdict = res.verdict;
+  if (/订单少了|多出单了/.test(verdict) && res.before.o + res.after.o < 3) verdict = '单量太少，再看看';
+  // orders come in up to 7 days after a click: until the days after the change are a week old, the result can still move
+  const prov = addDays(d.d, n - 1) > addDays(rd.until, -7);
+  return { status: 'ready', basis: ty, until: rd.until, verdict, tone: toneOf(verdict), text: res.text, b: pick(res.before), a: pick(res.after), wide, prov };
 }
 /** Work out (again) the effect of every change; only what changed is saved, so it is cheap to call after each import or sync. */
 async function computeEffects() {
@@ -2439,12 +2454,19 @@ async function computeEffects() {
   }
   return n;
 }
+/** After an import, a change recorded here or elsewhere, or new rules: effects, then suggestions (this computer has the reports). */
 const Effects = {
   timer: null,
   soon(ms = 1500) {
     if (!hasReports()) return;
     clearTimeout(this.timer);
-    this.timer = setTimeout(async () => { try { if (await computeEffects()) afterRemote(); } catch (e) { console.warn('effects', e); } }, ms);
+    this.timer = setTimeout(async () => {
+      try {
+        const a = await computeEffects();
+        const b = await computeSuggestions();
+        if (a || b) afterRemote();
+      } catch (e) { console.warn('effects', e); }
+    }, ms);
   },
 };
 const effOf = (opId) => rec(effId(opId));
@@ -2494,21 +2516,261 @@ async function bulkChanges(st, file, at) {
   return out;
 }
 
+// ============ step 3: the SOP as suggestions — worked out on the computer from its reports, shown on every device ============
+const RULES_DEFAULT = {
+  pauseClicks: 30,                         // 30 次点击不出单 → 关
+  cutClicks: 15, cutPct: 10, minBid: 0.2,  // 点击多没订单 → 降价
+  lowImprDay: 20, raiseAbs: 0.3, raiseCap: 1.1, raiseMinDays: 2,   // 没曝光 / 曝光低 → +0.3，最高 1.1
+  budgetOrders: 1, budgetPct: 30,          // 出单的活动 → 加预算
+  negClicks: 10,                           // 搜索词点击多没单 → 否定
+  harvestOrders: 1,                        // 出单的搜索词还没精准 → 加词
+  settleDays: 3,                           // 最近几天的点击，订单还会补：先不算"没出单"
+  windowDays: 30,                          // 看最近多少天（新活动从上线日算）
+};
+const RULE_FIELDS = [
+  ['pauseClicks', '关掉：点击满几次还没出单', '次'], ['cutClicks', '降价：点击满几次还没出单', '次'], ['cutPct', '降价幅度', '%'], ['minBid', '最低出价', '$'],
+  ['lowImprDay', '加价：日均曝光低于', '次'], ['raiseMinDays', '加价：至少看几天', '天'], ['raiseAbs', '每次加价', '$'], ['raiseCap', '最高加到', '$'],
+  ['budgetOrders', '加预算：出单满几单', '单'], ['budgetPct', '加预算幅度', '%'], ['negClicks', '否定：搜索词点击满几次没出单', '次'], ['harvestOrders', '加精准：搜索词出单满几单', '单'],
+  ['settleDays', '最近几天的点击先不算"没出单"', '天'], ['windowDays', '看最近多少天', '天'],
+];
+const rulesOf = () => { const r = rec('settings'); return { ...RULES_DEFAULT, ...((r && r.data.rules) || {}) }; };
+const SUG_PRI = { pause: 1, cut: 2, budget: 4, neg: 5, raise: 6, harvest: 7 };
+const SUG_REASON = { pause: '点击多没订单', cut: '点击多没订单', neg: '点击多没订单', raise: '没曝光', budget: '出单了', harvest: '出单了' };
+const r2 = (x) => Math.round(x * 100) / 100;
+const zs = () => ({ i: 0, k: 0, s: 0, o: 0, sa: 0 });
+const addR = (a, r) => { a.i += r.i || 0; a.k += r.k || 0; a.s += r.s || 0; a.o += r.o || 0; a.sa += r.sa || 0; return a; };
+const tkOf = (t, m) => normTerm(t) + '|' + (m || '');
+const sugKey = (act, cid, t, m) => [act, cid, normTerm(t || ''), m || ''].join('|');
+const isAsin = (q) => /^b0[0-9a-z]{8}$/i.test(q);
+const pctS = (a, b) => (b ? Math.round((a / b) * 100) + '%' : '—');
+const tLabel = (t, m) => (m === 'auto' ? `${AUTO_CN[t] || t}（自动）` : `${t}（${M_CN[m] || m || '—'}）`);
+function localEnd(cid) { let e = ''; for (const ty of SUM_ORDER) for (const [, b] of segsOf(ty, cid)) if (b > e) e = b; return e; }
+const covers = (ty, cid, d) => segsOf(ty, cid).some(([a, b]) => a <= d && b >= d);
+
+/** Bids, states, negatives and exact keywords as last known: the latest bulk file, then the changes recorded after it. */
+async function structOf(cid) {
+  const c = rec(cid);
+  const snap = c ? await DB.get('snap', ckey(c.data.name)) : null;
+  const T = new Map(), negs = new Set(), exact = new Set();
+  let budget = c && fin(c.data.budget) ? c.data.budget : null;
+  let state = (c && c.data.state) || '';
+  const since = snap ? snap.at : '';
+  if (snap) {
+    for (const t of snap.targets || []) {
+      const k = tkOf(t.t, t.m);
+      const old = T.get(k);
+      // the same keyword in two ad groups: enabled wins, the higher bid is shown
+      if (!old || (old.state !== 'enabled' && t.state === 'enabled')) T.set(k, { t: t.t, m: t.m, g: t.g, bid: fin(t.bid) ? t.bid : null, state: t.state || 'enabled', inStruct: true });
+      if (t.m === 'exact' && t.state !== 'archived') exact.add(normTerm(t.t));
+    }
+    for (const n of snap.negs || []) negs.add(normTerm(n.t));
+    if (fin(snap.budget)) budget = snap.budget;
+    if (snap.state) state = snap.state;
+  }
+  const last = new Map();     // the last change of each keyword (cut, raise, pause …): counting starts again after it
+  let lastBudget = '';
+  const list = ops().filter((o) => o.data.cid === cid).sort((a, b) => (a.data.d || '').localeCompare(b.data.d || '') || a.mtime - b.mtime);
+  for (const o of list) {
+    const d = o.data;
+    const after = !since || (d.d || '') >= since;
+    if (d.act === 'neg') { negs.add(normTerm(d.t)); continue; }
+    if (d.act === 'harvest') { exact.add(normTerm(d.t)); continue; }
+    if (d.act === 'place' || d.act === 'strategy') continue;
+    if (d.lvl === 'campaign' || !d.t) {
+      if (d.act === 'budget' || d.act === 'budgetCut') { lastBudget = d.d || lastBudget; if (after && fin(d.to)) budget = d.to; }
+      if (after) { if (d.act === 'pause') state = 'paused'; else if (d.act === 'enable') state = 'enabled'; else if (d.act === 'archive') state = 'archived'; }
+      continue;
+    }
+    // a keyword: a record without a match type applies to that keyword in every match type
+    const keys = d.m ? [tkOf(d.t, d.m)] : [...T.keys()].filter((k) => k.startsWith(normTerm(d.t) + '|'));
+    if (!keys.length) keys.push(tkOf(d.t, d.m || ''));
+    for (const k of keys) {
+      last.set(k, d.d || '');
+      if (!after) continue;
+      let x = T.get(k);
+      if (!x) { x = { t: d.t, m: d.m || '', g: d.g || '', bid: null, state: 'enabled', inStruct: false }; T.set(k, x); }
+      if ((d.act === 'cut' || d.act === 'raise' || d.act === 'acos') && fin(d.to)) x.bid = d.to;
+      else if (d.act === 'pause') x.state = 'paused';
+      else if (d.act === 'enable') x.state = 'enabled';
+      else if (d.act === 'archive') x.state = 'archived';
+    }
+  }
+  return { T, negs, exact, budget, state, last, lastBudget, snapAt: since };
+}
+
+/** One campaign's suggestions; adds its search terms to the product's pool (for new exact keywords). */
+async function campaignSugg(cid, R, pool) {
+  const out = [];
+  const E = localEnd(cid);
+  if (!E) return out;
+  const c = rec(cid);
+  if (!c) return out;
+  let W0 = addDays(E, -(R.windowDays - 1));
+  if (c.data.launch && c.data.launch > W0) W0 = c.data.launch;
+  if (W0 > E) return out;
+  const S1 = addDays(E, -R.settleDays);          // clicks up to S1 count as "no order"; later ones may still convert
+  const st = await structOf(cid);
+  if (st.state === 'paused' || st.state === 'archived') return out;
+  // keywords: the targeting report on the days it covers (it has every keyword's impressions), else the search-term report
+  const tgOn = hasData('tg', cid);
+  const stOn = hasData('st', cid);
+  const stRows = stOn ? await rowsOf('st', cid, W0, E) : [];
+  const rowsT = tgOn ? await rowsOf('tg', cid, W0, E) : [];
+  for (const r of stRows) if (!tgOn || !covers('tg', cid, r.d)) rowsT.push(r);
+  const hasImpr = tgOn && covers('tg', cid, W0) && covers('tg', cid, E);
+  const T = new Map();
+  const slot = (t, m) => {
+    const k = tkOf(t, m);
+    let x = T.get(k);
+    if (!x) {
+      const l = st.last.get(k);
+      const start = l && addDays(l, 1) > W0 ? addDays(l, 1) : W0;
+      x = { t, m, full: zs(), set: zs(), sc: zs(), scs: zs(), start };
+      T.set(k, x);
+    }
+    return x;
+  };
+  for (const r of rowsT) {
+    if (!r.t) continue;
+    const x = slot(r.t, r.m || '');
+    addR(x.full, r);
+    if (r.d <= S1) addR(x.set, r);
+    if (r.d >= x.start) { addR(x.sc, r); if (r.d <= S1) addR(x.scs, r); }
+  }
+  // keywords in the bulk file with no row at all: no impressions, no clicks
+  for (const [k, s] of st.T) if (s.inStruct && s.state === 'enabled' && !T.has(k)) slot(s.t, s.m);
+  for (const [k, x] of T) {
+    const s = st.T.get(k) || { bid: null, state: 'enabled', inStruct: false };
+    if (s.state && s.state !== 'enabled') continue;
+    const lvl = x.m === 'auto' ? 'target' : 'keyword';
+    const base = { lvl, cid, t: x.t, m: x.m, label: tLabel(x.t, x.m), from: fin(s.bid) ? s.bid : null };
+    const sinceTxt = x.start > W0 ? `上次调整（${md(addDays(x.start, -1))}）后` : '';
+    if (x.full.o === 0 && x.set.k >= R.pauseClicks) {
+      out.push({ ...base, act: 'pause', to: null, delta: '暂停', d: x.full, reason: `${x.set.k} 次点击没出单，花了 ${f$(x.full.s)}（${R.pauseClicks} 次点击不出单就关）` });
+      continue;
+    }
+    if (x.sc.o === 0 && x.scs.k >= R.cutClicks) {
+      out.push({ ...base, act: 'cut', to: fin(s.bid) ? Math.max(R.minBid, r2(s.bid * (1 - R.cutPct / 100))) : null, delta: `降 ${R.cutPct}%`, d: x.sc, reason: `${sinceTxt}${x.scs.k} 次点击没出单，花了 ${f$(x.sc.s)}（点击多没订单就降价）` });
+      continue;
+    }
+    const days = daysBetween(x.start, E) + 1;
+    if (days >= R.raiseMinDays && x.sc.o === 0) {
+      const low = hasImpr ? x.sc.i / days < R.lowImprDay : x.sc.k === 0 && s.inStruct;
+      if (low && !(fin(s.bid) && s.bid >= R.raiseCap - 0.001)) {
+        out.push({ ...base, act: 'raise', to: fin(s.bid) ? Math.min(R.raiseCap, r2(s.bid + R.raiseAbs)) : null, delta: `加 $${R.raiseAbs.toFixed(2)}（最高 $${R.raiseCap.toFixed(2)}）`, d: x.sc, reason: hasImpr ? `${sinceTxt}${days} 天曝光 ${x.sc.i}（日均不到 ${R.lowImprDay}），没曝光就加价` : `${sinceTxt}${days} 天没有点击（没有投放报告，按点击判断）` });
+      }
+    }
+  }
+  // the campaign: orders since its last budget change → more budget
+  const best = SUM_ORDER.find((ty) => hasData(ty, cid));
+  if (best) {
+    const b0 = st.lastBudget && addDays(st.lastBudget, 1) > W0 ? addDays(st.lastBudget, 1) : W0;
+    if (b0 <= E) {
+      const sum = sumOf(await rowsOf(best, cid, b0, E));
+      if (sum.o >= R.budgetOrders) {
+        const dd = daysBetween(b0, E) + 1;
+        const capped = fin(st.budget) && st.budget > 0 && sum.s / dd >= st.budget * 0.9;
+        out.push({ lvl: 'campaign', cid, t: '', m: '', label: '整个活动', act: 'budget', from: fin(st.budget) ? st.budget : null, to: fin(st.budget) ? Math.round(st.budget * (1 + R.budgetPct / 100)) : null, delta: `加 ${R.budgetPct}%`, d: sum, reason: `${b0 > W0 ? `上次改预算（${md(addDays(b0, -1))}）后` : ''}出了 ${sum.o} 单，ACOS ${pctS(sum.s, sum.sa)}${capped ? '，预算基本花完' : ''}（出单的活动加预算）` });
+      }
+    }
+  }
+  // search terms: clicks without orders → negative in this campaign; orders → the product's pool for new exact keywords
+  const terms = new Map();
+  for (const r of stRows) {
+    if (!r.q) continue;
+    let x = terms.get(r.q);
+    if (!x) terms.set(r.q, (x = { q: r.q, t: r.t, m: r.m, full: zs(), set: zs() }));
+    addR(x.full, r);
+    if (r.d <= S1) addR(x.set, r);
+    const p = pool.get(r.q) || { q: r.q, sum: zs(), by: new Map(), from: new Set() };
+    addR(p.sum, r);
+    p.by.set(cid, (p.by.get(cid) || 0) + (r.o || 0) * 1000 + (r.k || 0));
+    p.from.add(tLabel(r.t, r.m));
+    pool.set(r.q, p);
+  }
+  for (const x of terms.values()) {
+    if (x.full.o !== 0 || x.set.k < R.negClicks || st.negs.has(x.q) || x.q === normTerm(x.t)) continue;
+    out.push({ lvl: 'term', cid, t: x.q, m: 'negativeExact', label: x.q, act: 'neg', from: null, to: null, delta: isAsin(x.q) ? '否定商品' : '否定精准', d: x.full, reason: `搜索词 ${x.set.k} 次点击没出单，花了 ${f$(x.full.s)}（来自 ${tLabel(x.t, x.m)}）` });
+  }
+  for (const k of st.exact) pool.exactAll.add(k);
+  for (const [, s] of st.T) if (s.m === 'exact') pool.exactAll.add(normTerm(s.t));
+  return out;
+}
+
+/** Every product's suggestions, saved where the phone can read them. Only what changed is written. */
+async function computeSuggestions() {
+  if (!hasReports()) return 0;
+  const R = rulesOf();
+  const groups = products().map((p) => ({ pid: p.id, cids: campsOfP(p.id).map((c) => c.id) }));
+  const un = campaigns().filter((c) => !c.data.pid).map((c) => c.id);
+  if (un.length) groups.push({ pid: '', cids: un });
+  const puts = [];
+  const keep = new Set();
+  for (const g of groups) {
+    const pool = new Map();
+    pool.exactAll = new Set();
+    let list = [];
+    let end = '';
+    for (const cid of g.cids) {
+      const e = localEnd(cid);
+      if (e > end) end = e;
+      list = list.concat(await campaignSugg(cid, R, pool));
+    }
+    // search terms that sold and are not an exact keyword yet
+    for (const p of pool.values()) {
+      if (p.sum.o < R.harvestOrders || pool.exactAll.has(p.q) || isAsin(p.q)) continue;
+      const cid = [...p.by].sort((a, b) => b[1] - a[1])[0][0];
+      const from = [...p.from];
+      list.push({ lvl: 'term', cid, t: p.q, m: 'exact', label: p.q, act: 'harvest', from: null, to: null, delta: '加成精准词', d: p.sum, reason: `出了 ${p.sum.o} 单，ACOS ${pctS(p.sum.s, p.sum.sa)}，还没有精准投放（来自 ${from.length > 1 ? `${from[0]} 等 ${from.length} 个投放` : from[0]}）` });
+    }
+    if (!end) continue;
+    list.forEach((x) => { x.k = sugKey(x.act, x.cid, x.t, x.m); x.d = { i: x.d.i, k: x.d.k, s: r2(x.d.s), o: x.d.o, sa: r2(x.d.sa) }; });
+    list.sort((a, b) => (SUG_PRI[a.act] || 9) - (SUG_PRI[b.act] || 9) || b.d.s - a.d.s);
+    list = list.slice(0, 120);
+    const id = `sugg|${g.pid || '-'}`;
+    keep.add(id);
+    const old = rec(id);
+    const body = { pid: g.pid, end, settle: R.settleDays, win: R.windowDays, list };
+    if (old && JSON.stringify({ ...old.data, at: 0 }) === JSON.stringify({ ...body, at: 0 })) continue;
+    puts.push({ kind: 'sugg', id, data: { ...body, at: Date.now() } });
+  }
+  for (const r of live('sugg')) if (!keep.has(r.id)) await remove(r.id);
+  if (puts.length) await saveMany(puts);
+  return puts.length;
+}
+
+// ---- what to show: not done in this round, not put off ----
+function suggShown() {
+  const t = today();
+  const done = new Set(ops().filter((o) => o.data.sk).map((o) => o.data.sk + '#' + o.data.sat));
+  const out = [];
+  for (const r of live('sugg')) {
+    for (const x of r.data.list || []) {
+      const sk = rec('skip|' + x.k);
+      if (sk && sk.data.until >= t) continue;
+      if (done.has(x.k + '#' + r.data.at)) continue;
+      out.push({ ...x, rid: r.id, at: r.data.at, pid: r.data.pid, end: r.data.end });
+    }
+  }
+  return out.sort((a, b) => (SUG_PRI[a.act] || 9) - (SUG_PRI[b.act] || 9) || b.d.s - a.d.s);
+}
+
 // ============ shell: wooden side bar (an icon rail on a phone), title bar with the cloud pill ============
 const NAV = [
-  ['今日', [['home', '首页', 'home'], ['record', '快速记录', 'pen']]],
+  ['今日', [['home', '首页', 'home'], ['sugg', '复盘建议', 'bell'], ['record', '快速记录', 'pen']]],
   ['广告', [['history', '广告历史', 'scroll'], ['auto', '自动复盘', 'chart']]],
   ['设置', [['camps', '产品与活动', 'crate'], ['cloud', '云同步', 'cloud'], ['data', '数据与规则', 'gear']]],
 ];
-const TITLES = { home: ['首页', '今日 / 首页', 'home'], record: ['快速记录', '今日 / 快速记录', 'pen'], edit: ['改一条记录', '今日 / 快速记录', 'pen'], history: ['广告历史', '广告 / 广告历史', 'scroll'], camp: ['广告历史', '广告 / 广告历史', 'scroll'], auto: ['自动复盘', '广告 / 自动复盘', 'chart'], camps: ['产品与活动', '设置 / 产品与活动', 'crate'], cloud: ['云同步', '设置 / 云同步', 'cloud'], data: ['数据与规则', '设置 / 数据与规则', 'gear'] };
+const TITLES = { home: ['首页', '今日 / 首页', 'home'], sugg: ['复盘建议', '今日 / 复盘建议', 'bell'], record: ['快速记录', '今日 / 快速记录', 'pen'], edit: ['改一条记录', '今日 / 快速记录', 'pen'], history: ['广告历史', '广告 / 广告历史', 'scroll'], camp: ['广告历史', '广告 / 广告历史', 'scroll'], auto: ['自动复盘', '广告 / 自动复盘', 'chart'], camps: ['产品与活动', '设置 / 产品与活动', 'crate'], cloud: ['云同步', '设置 / 云同步', 'cloud'], data: ['数据与规则', '设置 / 数据与规则', 'gear'] };
 function renderSide() {
   const r = S.route;
   const on = (k) => r.page === k || (k === 'history' && r.page === 'camp') || (k === 'record' && r.page === 'edit');
   const due = dueReviews().due.length + dueEffects().length;
+  const nSug = suggShown().length;
   let h = `<div class="brand">${icon('sprout', 26)}<div>SP 复盘随手记<small>手机随手记 · 电脑导报表</small></div></div>`;
   for (const [g, items] of NAV) {
     h += `<div class="grp">${g}</div>`;
-    for (const [k, l, ic] of items) h += `<button class="nav${on(k) ? ' on' : ''}" data-go="#/${k}" title="${l}">${icon(ic, 24)}<span class="lbl">${l}</span>${k === 'home' && due ? `<span class="bd">${due}</span>` : ''}</button>`;
+    for (const [k, l, ic] of items) h += `<button class="nav${on(k) ? ' on' : ''}" data-go="#/${k}" title="${l}">${icon(ic, 24)}<span class="lbl">${l}</span>${k === 'home' && due ? `<span class="bd">${due}</span>` : ''}${k === 'sugg' && nSug ? `<span class="bd">${nSug}</span>` : ''}</button>`;
   }
   h += `<div class="foot">数据先存在这台设备上，连上云端后手机和电脑自动同步</div>`;
   $('#side').innerHTML = h;
@@ -2522,7 +2784,7 @@ async function render() {
   if (!S.ready) return;
   renderSide();
   const r = S.route;
-  const fn = { home: pHome, record: pRecord, edit: pRecord, history: pHistory, camp: pCamp, auto: pAuto, camps: pCamps, cloud: pCloud, data: pData }[r.page] || pHome;
+  const fn = { home: pHome, sugg: pSugg, record: pRecord, edit: pRecord, history: pHistory, camp: pCamp, auto: pAuto, camps: pCamps, cloud: pCloud, data: pData }[r.page] || pHome;
   let html;
   try { html = fn(r); } catch (e) { console.error(e); html = `${topBar(r.page)}<div class="card"><b class="bad">这一页出错了：</b>${esc((e && e.message) || e)}</div>`; }
   $('#main').innerHTML = html;
@@ -2536,7 +2798,7 @@ function effLine(o) {
   const e = effOf(o.id);
   if (!e) return '';
   const x = e.data;
-  if (x.status === 'ready') return `<div class="eff ${x.tone}"><b>${esc(x.verdict)}</b><span>${esc(x.text)}</span><small>调整前后各 ${x.n} 天 · ${esc(BASIS_CN[x.basis] || '')}</small></div>`;
+  if (x.status === 'ready') return `<div class="eff ${x.tone}">${x.prov ? '<em class="prov">暂定</em>' : ''}<b>${esc(x.verdict)}</b><span>${esc(x.text)}</span><small>调整前后各 ${x.n} 天 · ${esc(BASIS_CN[x.basis] || '')}${x.prov ? ' · 最近 7 天的订单还会补，导入新报表后会更新' : ''}</small></div>`;
   if (x.status === 'wait') return `<div class="eff w">等报表：还差 ${x.wait} 天的数据（${esc(TY_CN[x.basis] || '报表')}到 ${md(x.until)}）</div>`;
   if (x.status === 'nobefore') return `<div class="eff w">调整前没有报表数据（${esc(TY_CN[x.basis] || '报表')}从 ${md(x.since)} 开始），没法对比</div>`;
   return `<div class="eff w">还没有这个活动的${esc(x.need ? TY_CN[x.need] : '报表')}，导入后自动对比</div>`;
@@ -2555,9 +2817,12 @@ function pHome() {
   const { due, later } = dueReviews(t);
   const eff = dueEffects(t);
   const n = nEff();
-  const todo = due.length + eff.length;
+  // suggestions are today's work too: done ones (照做了) and put-off ones (不做) count as handled
+  const sugN = suggShown().length;
+  const sugDone = all.filter((o) => o.data.sk && o.data.d === t).length + live('skip').filter((x) => x.data.until === addDays(t, 7)).length;
+  const todo = due.length + eff.length + sugN;
   const effReady = eff.filter((o) => { const e = effOf(o.id); return e && e.data.status === 'ready'; }).length;
-  const doneToday = live('done').filter((x) => x.data.at === t).length + all.filter((o) => o.data.seen === t).length;
+  const doneToday = live('done').filter((x) => x.data.at === t).length + all.filter((o) => o.data.seen === t).length + sugDone;
   const pct = todo + doneToday ? Math.round((doneToday / (todo + doneToday)) * 100) : 100;
   if (!products().length && !campaigns().length && !all.length) {
     return `${topBar('home')}<div class="card">${emptyBox('先告诉它你有哪些广告', '在“产品与活动”里加一个产品（比如床头柜），再在电脑上把建广告工作台生成的批量文件、或任意广告报表拖进来，活动就都有了。<br>也可以直接导入以前复盘工作台的备份。', `<a class="btn green" href="#/camps">去添加产品和活动</a> <a class="btn" href="#/cloud">先连云端</a>`)}</div>`;
@@ -2565,7 +2830,7 @@ function pHome() {
   const rv = due.map((b) => {
     const p = b.pid ? prodOf(b.pid) : null;
     const names = b.camps.map((c) => c.data.name);
-    return `<div class="item"><div class="bx"><div class="t1"><span class="tag ${b.late ? 'r' : 'g'}">第 ${b.n} 天复盘</span>${esc(p ? p.data.name : '没分产品')} · ${md(b.launch)} 上线的 ${b.camps.length} 个活动</div><div class="t2">${b.late ? `已经晚了 ${b.late} 天` : '今天该看了'} · 看上线以来每个词的点击和订单，按规则调整，调完记一条</div><div class="t3">${esc(names.slice(0, 3).join('、'))}${names.length > 3 ? ` 等 ${names.length} 个` : ''}</div></div><div class="ops"><a class="btn sm" href="#/record?c=${encodeURIComponent(b.camps[0].id)}">记一条</a><button class="btn green sm" data-done="${esc(b.id)}" data-pid="${esc(b.pid)}" data-launch="${esc(b.launch)}" data-n="${b.n}">复盘完了</button></div></div>`;
+    return `<div class="item"><div class="bx"><div class="t1"><span class="tag ${b.late ? 'r' : 'g'}">第 ${b.n} 天复盘</span>${esc(p ? p.data.name : '没分产品')} · ${md(b.launch)} 上线的 ${b.camps.length} 个活动</div><div class="t2">${b.late ? `已经晚了 ${b.late} 天` : '今天该看了'} · 看上线以来每个词的点击和订单，按规则调整，调完记一条</div><div class="t3">${esc(names.slice(0, 3).join('、'))}${names.length > 3 ? ` 等 ${names.length} 个` : ''}</div></div><div class="ops">${suggShown().some((x) => b.camps.some((c) => c.id === x.cid)) ? `<a class="btn sm" href="#/sugg?p=${encodeURIComponent(b.pid || '-')}">看建议</a>` : ''}<a class="btn sm" href="#/record?c=${encodeURIComponent(b.camps[0].id)}">记一条</a><button class="btn green sm" data-done="${esc(b.id)}" data-pid="${esc(b.pid)}" data-launch="${esc(b.launch)}" data-n="${b.n}">复盘完了</button></div></div>`;
   }).join('');
   const ef = eff.slice(0, 6).map((o) => opLine(o, { camp: true, seen: true })).join('') + (eff.length > 6 ? `<p style="text-align:center;margin:4px 0 0"><a class="btn sm" href="#/auto">还有 ${eff.length - 6} 条，去自动复盘看全部</a></p>` : '');
   return `${topBar('home')}
@@ -2573,10 +2838,54 @@ function pHome() {
     <div class="prog"><div class="bar" title="今天的复盘进度"><b style="width:${pct}%"></b></div><span>${todo ? `还有 ${todo} 件要看` : '今天要看的都看完了'}</span></div>
     <div class="kpis" style="margin:14px 0 0"><div class="kpi"><i>要复盘</i><b>${due.length}</b><small>到了复盘日的上线批次</small></div><div class="kpi"><i>该回头看</i><b>${eff.length}</b><small>${effReady ? `${effReady} 条效果出来了` : `${n} 天前或更早的调整`}</small></div><div class="kpi"><i>今天记了</i><b>${todays.length}</b><small>本周 ${week} 条</small></div><div class="kpi"><i>待上传</i><b>${Sync.pending()}</b><small>${Sync.ready() ? '联网后自动上传' : '还没连云端'}</small></div></div>
     <p style="margin:14px 0 0"><a class="btn green" href="#/record">＋ 记一条调整</a></p>${freshLine()}</div>
+  ${suggCard()}
   <div class="grid"><div class="card c6"><h2>${icon('bell', 22)}今天要复盘的<small>按上线日期算：第 ${nodesOf().join('、')} 天</small></h2>${rv || emptyBox('今天没有到期的复盘', later.length ? `下一个：${esc((prodOf(later[0].pid) || { data: { name: '没分产品' } }).data.name)} · ${md(later[0].launch)} 上线 · 第 ${later[0].n} 天（${md(later[0].on)}）` : '在“产品与活动”里给活动填上线日期，或导入建广告批量文件，就会按天提醒')}</div>
   <div class="card c6"><h2>${icon('cal', 22)}该回头看效果的调整<small>调整前后各 ${n} 天对比</small></h2>${ef || emptyBox('没有要回头看的', `调整做了 ${n} 天以后会出现在这里。电脑上导入了报表，这里直接显示有没有效果。`)}</div></div>
   ${productWeek()}
   <div class="card"><h2>${icon('pen', 22)}今天的记录<span class="sp"></span><a class="btn sm" href="#/history">看全部历史</a></h2>${todays.map((o) => opLine(o, { camp: true })).join('') || emptyBox('今天还没记', '调完广告随手点右下角的 ＋，十秒记一条')}</div>`;
+}
+
+// ============ 复盘建议 ============
+const SUG_CHIPS = [['all', '全部'], ['pause', '暂停'], ['cut', '降价'], ['raise', '加价'], ['budget', '加预算'], ['neg', '否定'], ['harvest', '加精准']];
+const sugChange = (x) => (fin(x.from) && fin(x.to) ? `${money(x.from)} → ${money(x.to)}` : x.act === 'raise' && fin(x.from) ? `${money(x.from)} 已到上限` : x.delta);
+function sugItem(x, opt = {}) {
+  const p = x.pid ? prodOf(x.pid) : null;
+  const d = x.d || {};
+  return `<div class="item sug"><div class="bx"><div class="t1">${actTag(x.act)}<span>${esc(x.label)}</span><span>${esc(sugChange(x))}</span>${fin(x.from) && fin(x.to) ? `<span class="muted" style="font-weight:600;font-size:13px">${esc(x.delta)}</span>` : ''}</div>
+    <div class="t2">${esc(x.reason)}</div>
+    <div class="t3"><a href="#/camp/${encodeURIComponent(x.cid)}">${esc(campName(x.cid))}</a>${opt.prod && p ? ' · ' + esc(p.data.name) : ''} · 曝光 ${d.i || 0} · 点击 ${d.k || 0} · 花费 ${money(d.s || 0)} · 订单 ${d.o || 0}</div></div>
+    <div class="ops"><button class="btn green sm" data-sok="${esc(x.k)}" data-rid="${esc(x.rid)}">照做了</button><button class="btn sm" data-sno="${esc(x.k)}">不做</button></div></div>`;
+}
+/** Home: the first few, and how many there are. */
+function suggCard() {
+  const all = suggShown();
+  if (!all.length) return '';
+  const end = all.reduce((a, x) => (x.end > a ? x.end : a), '');
+  return `<div class="card"><h2>${icon('bell', 22)}按 SOP 该做的<small>${all.length} 条 · 数据到 ${md(end)}</small><span class="sp"></span><a class="btn sm" href="#/sugg">全部建议</a></h2>
+    ${all.slice(0, 4).map((x) => sugItem(x, { prod: true })).join('')}
+    ${all.length > 4 ? `<p style="text-align:center;margin:4px 0 0"><a class="btn sm" href="#/sugg">还有 ${all.length - 4} 条</a></p>` : ''}</div>`;
+}
+function pSugg(r) {
+  const H = S.hist;
+  const all = suggShown();
+  const sp = H.sp || '';
+  const sa = H.sa || 'all';
+  const inP = all.filter((x) => !sp || (x.pid || '-') === sp);
+  const list = inP.filter((x) => sa === 'all' || x.act === sa);
+  const R = rulesOf();
+  const recs = live('sugg');
+  const one = sp ? rec('sugg|' + sp) : null;
+  const end = one ? one.data.end : recs.reduce((a, x) => (x.data.end > a ? x.data.end : a), '');
+  const groups = [...new Set(all.map((x) => x.pid || '-'))];
+  const shown = list.slice(0, H.smore ? 500 : 40);
+  if (!recs.length) return `${topBar('sugg')}<div class="card">${emptyBox('还没有建议', hasReports() ? '导入的报表里还没有符合规则的词' : '在电脑上的"自动复盘"里导入搜索词、投放报告（时间单位选"每日"），这里就会按你的 SOP 列出该降价、该关、该加价、该否定的词。', '<a class="btn" href="#/auto">去导入报表</a>')}</div>`;
+  return `${topBar('sugg')}
+  <div class="card"><p class="note" style="margin:0 0 10px">数据到 <b>${md(end)}</b> · 看最近 ${R.windowDays} 天（新活动从上线日算），调整过的词从调整后重新算${R.settleDays ? ` · 最近 ${R.settleDays} 天的点击先不算"没出单"（订单还会补）` : ''} · <a href="#/data">改规则</a></p>
+    ${groups.length > 1 ? `<div class="chips" style="margin-bottom:8px"><button class="chip${!sp ? ' on' : ''}" data-sp="">全部产品 ${all.length}</button>${groups.map((g) => `<button class="chip${sp === g ? ' on' : ''}" data-sp="${esc(g)}">${esc(g === '-' ? '没分产品' : (prodOf(g) || { data: { name: '产品' } }).data.name)} ${all.filter((x) => (x.pid || '-') === g).length}</button>`).join('')}</div>` : ''}
+    <div class="chips" style="margin-bottom:12px">${SUG_CHIPS.map(([k, l]) => { const n = inP.filter((x) => k === 'all' || x.act === k).length; return k !== 'all' && !n ? '' : `<button class="chip${sa === k ? ' on' : ''}" data-sa="${k}">${l} ${n}</button>`; }).join('')}</div>
+    ${shown.map((x) => sugItem(x, { prod: groups.length > 1 && !sp })).join('') || emptyBox('这一类没有了', '都处理完了，或者换个筛选')}
+    ${list.length > shown.length ? `<p style="text-align:center"><button class="btn" data-act="smore">再显示 ${list.length - shown.length} 条</button></p>` : ''}
+    <p class="note">点"照做了"会记成一条调整（原因写好了），点"不做"这一条一周内不再提。在后台改完，下载批量表导入，出价会自动对上。</p></div>`;
 }
 
 /** How fresh the report data is (the phone sees it too). */
@@ -2878,6 +3187,9 @@ function pData() {
     <label class="lab">调整多少天后回头看效果</label><input class="inp" id="rEff" inputmode="numeric" value="${esc(st.effectDays)}" style="max-width:140px">
     <label class="lab">常用原因<small>逗号隔开</small></label><textarea class="inp" id="rReasons">${esc((st.reasons || DEFAULT_REASONS).join('，'))}</textarea>
     <p><button class="btn green" data-act="saverules">保存</button></p></div>
+  <div class="card c6"><h2>${icon('bell', 22)}SOP 建议的规则<small>电脑按这些出建议</small></h2>
+    <div class="rules">${RULE_FIELDS.map(([k, l, u]) => `<label><span>${esc(l)}</span><span class="ru"><input class="inp" data-rule="${k}" inputmode="decimal" value="${esc(rulesOf()[k])}"><i>${esc(u)}</i></span></label>`).join('')}</div>
+    <p class="row"><button class="btn green" data-act="savesop">保存规则</button><button class="btn" data-act="sopreset">恢复默认</button></p></div>
   <div class="card c6"><h2>${icon('crate', 22)}数据</h2>
     <p>这台设备上：${n.p} 个产品、${n.c} 个活动、${n.o} 条记录；${Sync.pending()} 条还没上传。</p>
     <p class="row"><button class="btn" data-act="backup">下载备份</button><button class="btn" data-act="pick">从备份恢复 / 导入</button></p>
@@ -2944,6 +3256,7 @@ function parseRoute() {
   const r = { page: TITLES[seg[0]] ? seg[0] : 'home', key: raw };
   if (r.page === 'edit' || r.page === 'camp') r.id = seg.slice(1).join('/');
   if (r.page === 'record') { r.c = q.get('c') || ''; r.a = q.get('a') || ''; }
+  if (r.page === 'sugg' && q.has('p')) r.p = q.get('p');
   return r;
 }
 let lastHash = location.hash;
@@ -2952,6 +3265,7 @@ addEventListener('hashchange', () => {
   if (!/^#\/(edit|record)/.test(lastHash)) S.back = lastHash;
   lastHash = location.hash;
   S.route = parseRoute();
+  if (S.route.page === 'sugg' && S.route.p != null) { S.hist.sp = S.route.p; S.hist.sa = 'all'; }
   closeSheet(false);
   render();
   if (was !== S.route.page || S.route.page === 'camp') window.scrollTo(0, 0);
@@ -2979,6 +3293,24 @@ function doParse() {
   if (p.note) F.note = p.note;
   F.parsed = `识别出：${parsedText(p) || '—'}${cid ? ` · 活动 ${campName(cid)}` : ''}。看一下下面对不对，再保存`;
   redrawForm();
+}
+/** "照做了": the suggestion becomes a recorded change, with its reason; a bid or budget not known yet can be typed in. */
+async function acceptSugg(k, rid) {
+  const r = rec(rid);
+  const x = r && (r.data.list || []).find((y) => y.k === k);
+  if (!x) { toast('这条建议已经更新了', 'err'); render(); return; }
+  let to = x.to;
+  if (['cut', 'raise', 'budget'].includes(x.act) && !fin(to)) {
+    const ok = await sheet('改成多少？', `<p>${actTag(x.act)} ${esc(x.label)} · ${esc(campName(x.cid))}</p><p class="note">按 SOP：${esc(x.delta)}。还不知道现在的${x.act === 'budget' ? '预算' : '出价'}（导入后台批量表就有了），可以不填。</p><label class="lab">改成（美元）</label><input class="inp" id="sTo" inputmode="decimal" placeholder="可不填">`, '记下来');
+    if (!ok) return;
+    const v = num($('#sTo').value);
+    to = fin(v) ? v : null;
+  }
+  const noNum = x.act === 'pause' || x.act === 'neg' || x.act === 'harvest';
+  await save('op', uid('o'), { d: today(), cid: x.cid, lvl: x.lvl, act: x.act, g: '', t: x.t || '', m: x.m || '', pl: '', from: noNum ? null : fin(x.from) ? x.from : null, to: noNum ? null : to, reason: SUG_REASON[x.act] || '复盘建议', note: `按 SOP 建议：${x.reason}`, src: S.dev, dev: S.devName, sk: x.k, sat: r.data.at });
+  Effects.soon();
+  toast(`已记下：${actCn(x.act)} ${x.label}`, 'ok');
+  render();
 }
 async function newCampFromQ() {
   readForm();
@@ -3103,7 +3435,7 @@ async function copyText(t) {
 }
 
 // ============ clicks (one listener for the whole page) ============
-const CLICK = '[data-sheet],[data-go],[data-act],[data-pick],[data-newcamp],[data-actk],[data-mk],[data-tk],[data-nmk],[data-plk],[data-stk],[data-rk],[data-hp],[data-hf],[data-kq],[data-del],[data-seen],[data-done],[data-pedit],[data-pdel],[data-cdel],[data-span],[data-cd],[data-ef]';
+const CLICK = '[data-sheet],[data-go],[data-act],[data-sok],[data-sno],[data-sp],[data-sa],[data-pick],[data-newcamp],[data-actk],[data-mk],[data-tk],[data-nmk],[data-plk],[data-stk],[data-rk],[data-hp],[data-hf],[data-kq],[data-del],[data-seen],[data-done],[data-pedit],[data-pdel],[data-cdel],[data-span],[data-cd],[data-ef]';
 document.addEventListener('click', async (e) => {
   if (e.target.id === 'sheet') { closeSheet(false); return; }
   const t = e.target.closest(CLICK);
@@ -3127,6 +3459,10 @@ document.addEventListener('click', async (e) => {
   if (ds.hf) { S.hist.f = ds.hf; S.hist.tmore = false; render(); return; }
   if (ds.kq != null) { e.preventDefault(); S.hist.kq = ds.kq; S.hist.tmore = false; render(); window.scrollTo(0, 0); return; }
   if (ds.span) { S.hist.span = Number(ds.span) || 30; render(); return; }
+  if (ds.sok) { acceptSugg(ds.sok, ds.rid); return; }
+  if (ds.sno) { await save('skip', 'skip|' + ds.sno, { k: ds.sno, until: addDays(today(), 7) }); toast('好，这条一周内不再提'); render(); return; }
+  if (ds.sp != null) { S.hist.sp = ds.sp; S.hist.sa = 'all'; S.hist.smore = false; render(); return; }
+  if (ds.sa) { S.hist.sa = ds.sa; S.hist.smore = false; render(); return; }
   if (ds.cd) { S.hist.cday = S.hist.cday === ds.cd ? '' : ds.cd; render(); return; }
   if (ds.ef) { S.hist.ef = ds.ef; S.hist.emore = false; render(); return; }
   // records
@@ -3175,6 +3511,25 @@ document.addEventListener('click', async (e) => {
     case 'tmore': S.hist.tmore = true; { const c = rec(S.hist.cid); if (c) $('#tlList').innerHTML = campTl(c); } break;
     case 'cmore': S.hist.cmore = true; $('#cList').innerHTML = campTable(); break;
     case 'emore': S.hist.emore = true; render(); break;
+    case 'smore': S.hist.smore = true; render(); break;
+    case 'savesop': case 'sopreset': {
+      const rules = {};
+      if (ds.act === 'savesop') {
+        for (const el of $$('[data-rule]')) {
+          const v = num(el.value);
+          if (!fin(v) || v < 0) { toast(`"${el.closest('label').textContent.trim()}"要填数字`, 'err'); el.focus(); return; }
+          rules[el.dataset.rule] = v;
+        }
+        if (rules.cutClicks > rules.pauseClicks) { toast('降价的点击数要比关掉的少', 'err'); return; }
+        if (rules.windowDays < 3 || rules.settleDays >= rules.windowDays) { toast('看的天数太短了', 'err'); return; }
+      }
+      const cur = rec('settings');
+      await save('settings', 'settings', { ...(cur ? cur.data : {}), rules: ds.act === 'savesop' ? rules : {} });
+      Effects.soon(100);
+      toast(ds.act === 'savesop' ? '规则已保存，电脑会按新规则重算建议' : '已恢复默认规则', 'ok');
+      render();
+      break;
+    }
     case 'fmore': S.hist.fmore = true; render(); break;
     case 'clearrep':
       if (!(await sheet('清空这台电脑上的报表？', '<p>导入过的报表行和批量表的对比起点会删掉。已经算好的每日汇总、调整效果和调整记录都留着，手机上照样能看。</p><p class="note">以后再导入报表，会接着算。</p>', '清空'))) return;
@@ -3199,7 +3554,8 @@ document.addEventListener('click', async (e) => {
       const reasons = $('#rReasons').value.split(/[,，、\n]+/).map((x) => x.trim()).filter(Boolean);
       if (!nodes.length) { toast('复盘天数要填数字，比如 1, 2, 3, 7, 15', 'err'); return; }
       if (!(eff >= 1 && eff <= 30)) { toast('回头看效果的天数填 1 到 30', 'err'); return; }
-      await save('settings', 'settings', { nodes: [...new Set(nodes)].sort((a, b) => a - b).join(', '), effectDays: eff, reasons: reasons.length ? reasons : DEFAULT_REASONS });
+      const cur = rec('settings');
+      await save('settings', 'settings', { ...(cur ? cur.data : {}), nodes: [...new Set(nodes)].sort((a, b) => a - b).join(', '), effectDays: eff, reasons: reasons.length ? reasons : DEFAULT_REASONS });
       Effects.soon(100);
       toast('规则已保存，手机电脑都会用这一套', 'ok'); render();
       break;
