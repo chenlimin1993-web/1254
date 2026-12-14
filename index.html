@@ -124,6 +124,34 @@ textarea.inp{min-height:70px;resize:vertical}
 .tbl{width:100%;border-collapse:separate;border-spacing:0}
 .tbl th,.tbl td{text-align:left;padding:9px 8px;border-bottom:2px solid var(--soft);font-size:14px;vertical-align:middle}
 .tbl th{font-size:12.5px;color:var(--mute)}
+/* effects, freshness, weekly numbers, the trend chart */
+.eff{margin-top:8px;padding:6px 10px;border-radius:8px;border:2px solid var(--soft);font-size:13px;line-height:1.55;background:#fbf6ea;font-weight:500}
+.eff b{margin-right:8px;font-weight:800}
+.eff small{display:block;color:var(--mute);font-size:11.5px}
+.eff.g{border-color:#b7d79c;background:var(--greenbg)}.eff.g b{color:var(--green2)}
+.eff.r{border-color:#e7b3ae;background:var(--redbg)}.eff.r b{color:#a33a37}
+.eff.n b{color:var(--ink2)}
+.eff.w{color:var(--mute);border-style:dashed;background:transparent}
+.fresh{margin:12px 0 0;font-size:13px;color:var(--ink2)}
+.pw{padding:10px 0;border-top:2px dashed var(--soft)}.pw:first-of-type{border-top:0;padding-top:0}
+.pw-h{font-weight:800;display:flex;align-items:center;gap:8px;margin-bottom:8px}.pw-h i{width:12px;height:12px;border:2px solid var(--line);display:inline-block}
+.kpis.wk{margin:0 0 12px}.kpis.wk .kpi{padding:8px 12px}.kpis.wk .kpi b{font-size:20px}
+.kpi small.good{color:var(--green);font-weight:800}.kpi small.bad{color:var(--red);font-weight:800}.kpi small.up{color:var(--blue);font-weight:800}
+.chips.sm .chip{min-height:28px;font-size:12.5px;padding:0 9px}
+.tchart{margin:4px 0 2px}
+.tc-plot{display:flex;align-items:flex-end;gap:2px;height:160px;border-bottom:3px solid var(--line);padding-top:4px}
+.tc-col{flex:1 1 0;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:stretch;border:0;background:none;padding:0;cursor:pointer;position:relative}
+.tc-col b{display:block;background:var(--wood);border:1px solid var(--wood2);border-bottom:0}
+.tc-col:hover b{background:#a06b3a}.tc-col.on b{background:var(--amber);border-color:#a8650d}
+.tc-col i{font-style:normal;font-size:10.5px;font-weight:800;color:var(--green2);text-align:center;line-height:13px;height:13px;overflow:visible;white-space:nowrap}
+.tc-col em{position:absolute;bottom:-12px;left:50%;width:7px;height:7px;margin-left:-3.5px;background:var(--mute)}
+.tc-col em.r{background:var(--red)}.tc-col em.a{background:var(--amber)}.tc-col em.g{background:var(--green)}.tc-col em.b{background:var(--blue)}
+.tc-x{display:flex;justify-content:space-between;font-size:11px;color:var(--mute);margin-top:15px}
+.tc-key{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--ink2);margin-top:6px;align-items:center}
+.tc-key b{display:inline-block;margin-right:4px;vertical-align:middle}
+.tc-key .kb{width:10px;height:10px;background:var(--wood)}.tc-key .ko{color:var(--green2);font-size:11px}.tc-key .km{width:7px;height:7px;background:var(--red)}
+.tc-day{margin-top:10px;padding:8px 12px;border:2px dashed var(--soft);border-radius:10px;font-size:13px;background:#fff}
+.tc-day>b{margin-right:8px}.tc-op{margin-top:6px}
 .steps{margin:0;padding-left:20px}
 .steps li{margin:6px 0}
 .chk{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;margin:6px 0;border:2px solid var(--soft);border-radius:10px;background:#fff}
@@ -1452,14 +1480,28 @@ const DB = {
   db: null,
   open() {
     return new Promise((res, rej) => {
-      const rq = indexedDB.open('sp-light-review', 1);
-      rq.onupgradeneeded = () => { const db = rq.result; if (!db.objectStoreNames.contains('rec')) db.createObjectStore('rec', { keyPath: 'id' }); if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv', { keyPath: 'k' }); };
-      rq.onsuccess = () => { DB.db = rq.result; res(); };
+      const rq = indexedDB.open('sp-light-review', 2);
+      rq.onupgradeneeded = () => {
+        const db = rq.result;
+        const mk = (n, o) => { if (!db.objectStoreNames.contains(n)) db.createObjectStore(n, o); };
+        mk('rec', { keyPath: 'id' }); mk('kv', { keyPath: 'k' });
+        // this computer only: report rows by type, month and campaign; the import log; the last bulk file per campaign
+        mk('rep', { keyPath: 'k' }); mk('files', { keyPath: 'id', autoIncrement: true }); mk('snap', { keyPath: 'k' });
+      };
+      rq.onsuccess = () => {
+        DB.db = rq.result;
+        // a newer version of this page opened in another tab: let it upgrade, then come back as that version
+        DB.db.onversionchange = () => { DB.db.close(); location.reload(); };
+        res();
+      };
       rq.onerror = () => rej(rq.error);
+      rq.onblocked = () => { const m = document.querySelector('#main'); if (m) m.innerHTML = '<div class="card"><div class="empty"><b>页面更新了，要先关掉旧的</b>还有别的标签页（或手机后台）开着旧版本。把它们关掉，这一页会自动打开。</div></div>'; };
     });
   },
   tx(store, mode, fn) { return new Promise((res, rej) => { const t = DB.db.transaction(store, mode); const os = t.objectStore(store); const out = fn(os); t.oncomplete = () => res(out && out.result !== undefined ? out.result : out); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); },
   all(store) { return new Promise((res, rej) => { const rq = DB.db.transaction(store).objectStore(store).getAll(); rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error); }); },
+  get(store, k) { return new Promise((res) => { const rq = DB.db.transaction(store).objectStore(store).get(k); rq.onsuccess = () => res(rq.result || null); rq.onerror = () => res(null); }); },
+  add(store, v) { return DB.tx(store, 'readwrite', (os) => os.add(v)); },
   put(store, v) { return DB.tx(store, 'readwrite', (os) => { os.put(v); }); },
   putMany(store, vs) { return DB.tx(store, 'readwrite', (os) => { for (const v of vs) os.put(v); }); },
   del(store, k) { return DB.tx(store, 'readwrite', (os) => { os.delete(k); }); },
@@ -1678,7 +1720,7 @@ Sync.run = async function run(why) {
   if (!this.ready()) { this.state = this.cfg.url ? 'login' : 'off'; renderPill(); return; }
   if (this.running) { this.again = true; return; }
   this.running = true; this.state = 'busy'; renderPill();
-  let changed = 0;
+  let changed = 0, opsIn = false;
   try {
     const dirty = [...S.recs.values()].filter((r) => r.dirty);
     for (let i = 0; i < dirty.length; i += 200) {
@@ -1702,6 +1744,7 @@ Sync.run = async function run(why) {
         if (loc && !loc.dirty && loc.mtime === rm && !!loc.deleted === !!row.deleted) continue;
         const r = { id: row.id, kind: row.kind, data: row.data || {}, mtime: rm, deleted: !!row.deleted, dirty: 0 };
         S.recs.set(r.id, r); put.push(r); changed++;
+        if (r.kind === 'op' || r.kind === 'campaign' || r.kind === 'settings') opsIn = true;
       }
       if (put.length) await DB.putMany('rec', put);
       if (!rows || rows.length < 1000) break;
@@ -1720,6 +1763,7 @@ Sync.run = async function run(why) {
     this.running = false;
     renderPill();
     if (changed) afterRemote(changed);
+    if (opsIn) Effects.soon();     // a change recorded on the phone: work out its effect on this computer
     if (this.again) { this.again = false; setTimeout(() => this.run('again'), 200); }
   }
 };
@@ -1841,9 +1885,18 @@ function dueReviews(t = today()) {
   return { due: out, later };
 }
 /** Adjustments old enough to judge (effect days ago or more, within two weeks) that nobody looked at yet. */
+/**
+ * Changes to look back at: those whose effect is worked out (within a month), and those old enough to judge (within two weeks).
+ * The ones with a result come first.
+ */
 function dueEffects(t = today()) {
-  const n = Math.max(1, Number(settings().effectDays) || 3);
-  return ops().filter((o) => !o.data.seen && o.data.d && daysBetween(o.data.d, t) >= n && daysBetween(o.data.d, t) <= 14).sort((a, b) => a.data.d.localeCompare(b.data.d));
+  const n = nEff();
+  const ready = (o) => { const e = effOf(o.id); return !!(e && e.data.status === 'ready'); };
+  return ops().filter((o) => {
+    if (o.data.seen || !o.data.d) return false;
+    const age = daysBetween(o.data.d, t);
+    return ready(o) ? age <= 30 : age >= n && age <= 14;
+  }).sort((a, b) => (ready(b) ? 1 : 0) - (ready(a) ? 1 : 0) || b.data.d.localeCompare(a.data.d));
 }
 
 // ============ one operation, in words ============
@@ -1986,24 +2039,47 @@ async function readSheets(f) {
   return wb.SheetNames.map((n) => ({ name: n, aoa: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: null }) }));
 }
 const stratKey = (v) => (RV.stratKey ? RV.stratKey(v) : String(v || ''));
-/** A bulk file (from the builder or the console) or any Amazon ad report: its campaigns become records. */
-async function importSheetFile(f) {
+/**
+ * A bulk file (from the builder or the console) or an Amazon ad report.
+ * Campaigns become records; a daily report's rows stay on this computer; a console download is compared with the last one.
+ */
+async function importSheetFile(f, acc) {
   const sheets = await readSheets(f);
   const rep = RV.parseReport(sheets, f.name);
   if (rep.type === 'bulk' || !rep.type) {
     const bk = BK.parseBulk(sheets);
     if (bk.ok && !bk.empty) {
       const st = RV.structFromBulk(bk);
+      if (!st.camps.length) return `${f.name}：批量表里没有广告活动`;
       const r = await upsertCampaigns(st.camps.map((c) => ({ name: c.c, launch: c.start || null, state: c.state || '', budget: fin(c.budget) ? c.budget : null, strategy: c.strat || '', type: c.type })));
-      return `${f.name}：${st.kind === 'create' ? '建广告批量文件' : '后台批量表'}，${st.camps.length} 个活动（新加 ${r.added}，更新 ${r.updated}）${st.start ? `，开始日期从 ${st.start} 起` : ''}`;
+      const at = ymdOf(new Date(f.lastModified || Date.now()));
+      const x = await bulkChanges(st, f.name, at);
+      acc.opsAdded += x.added;
+      if (st.kind === 'download') acc.bulkAt = at > acc.bulkAt ? at : acc.bulkAt;
+      const head = `${f.name}：${st.kind === 'create' ? '建广告批量文件' : `后台批量表（${md(at)}）`}，${st.camps.length} 个活动${r.added ? `（新加 ${r.added} 个）` : ''}`;
+      if (st.kind === 'create') return `${head}${st.start ? `，开始日期从 ${st.start} 起` : ''}。以后导入后台下载的批量表，会和它对比，找出你在后台改过的地方`;
+      const bits = [];
+      const base = x.since ? `对比上一份（${md(x.since)}）` : '对比建广告时的批量文件';
+      if (x.compared) bits.push(x.added ? `${base}，发现 ${x.added} 处改动，已记进调整记录` : `${base}，${x.same ? '' : '没有改动'}`);
+      if (x.same) bits.push(`${x.same} 处改动你已经手动记过，没有重复记`);
+      if (x.fresh) bits.push(x.compared ? `${x.fresh} 个活动是第一次导入，作为以后对比的起点` : '这是第一份，作为以后对比的起点：以后每次在后台改完再导入一份，改动会自动记下来');
+      if (x.older) bits.push(`${x.older} 个活动已经导入过更新的批量表，这份没覆盖`);
+      return `${head}；${bits.filter(Boolean).join('；')}`.replace(/，；/g, '；').replace(/，$/, '');
     }
+    if (rep.type === 'bulk') return `${f.name}：${bk.reason || '批量表里没有数据行'}`;
   }
   if (rep.type && rep.rows && rep.rows.length) {
     const names = [...new Set(rep.rows.map((r) => r.c).filter(Boolean))];
     const r = await upsertCampaigns(names.map((n) => ({ name: n })));
-    return `${f.name}：${RV.TYPE_LABEL[rep.type] || '报表'}，${names.length} 个活动（新加 ${r.added}）。报表数据在下一版的“自动复盘”里用`;
+    const M = rep.meta || {};
+    const label = TY_CN[rep.type] || '报表';
+    if (!M.daily) return `${f.name}：${label}是汇总的（没有按天分），只读了活动名。要比较调整前后，下载报告时"时间单位"选"每日"`;
+    const touched = await storeRows(rep.type, rep.rows, M.dateMin, M.dateMax, { name: f.name });
+    for (const t of touched) acc.touched.add(t);
+    acc.reports++;
+    return `${f.name}：${label}，${M.dateMin} 到 ${M.dateMax}，${rep.rows.length} 行，${names.length} 个活动${r.added ? `（新加 ${r.added} 个）` : ''}`;
   }
-  return `${f.name}：没认出是批量表或广告报表`;
+  return `${f.name}：${rep.type ? '表里没有数据行' : '没认出是批量表或广告报表'}`;
 }
 /** The 广告复盘工作台's backup: its products, campaigns (with launch days) and operation log come over. */
 async function importOldBackup(j) {
@@ -2030,7 +2106,35 @@ async function importOldBackup(j) {
     out.push({ kind: 'op', id: 'o:old:' + o.id, data: { d: o.d, cid: campId(name), lvl: o.lvl, act: o.act, g: o.g || '', t: o.t || '', m: o.m || '', pl: o.pl || '', from: o.from ?? null, to: o.to ?? null, reason: o.note || '', note: [o.why ? '对上' + o.why : '', o.via || ''].filter(Boolean).join('；'), src: o.src === 'bulk' ? 'bulk' : o.src === 'review' ? 'review' : 'import', dev: '复盘工作台' } });
   }
   await saveMany(out);
-  return `从复盘工作台导入：${(st.products || []).length} 个产品、${(st.camps || []).length} 个活动、${n} 条操作`;
+  let rowsN = 0;
+  const touched = new Set();
+  if (Array.isArray(st.rows) && st.rows.length) {
+    // its report rows: grouped by type; each campaign keeps its own date range
+    const byT = new Map();
+    for (const r of st.rows) {
+      if (!REP_TYPES.includes(r.ty) || !r.d || r.d2 || !r.c) continue;
+      const c = names.get(r.c) || r.c;
+      if (!byT.has(r.ty)) byT.set(r.ty, []);
+      byT.get(r.ty).push({ ...r, c });
+    }
+    for (const [ty, rows] of byT) {
+      const ranges = {};
+      let from = '', to = '';
+      for (const r of rows) {
+        const cid = campId(r.c);
+        const x = ranges[cid] || (ranges[cid] = [r.d, r.d]);
+        if (r.d < x[0]) x[0] = r.d;
+        if (r.d > x[1]) x[1] = r.d;
+        if (!from || r.d < from) from = r.d;
+        if (!to || r.d > to) to = r.d;
+      }
+      const clean = rows.map(({ ty: _t, id: _i, ...x }) => x);
+      for (const t of await storeRows(ty, clean, from, to, { name: '复盘工作台的备份', ranges })) touched.add(t);
+      rowsN += rows.length;
+    }
+  }
+  if (touched.size) { await rebuildCday(touched); await saveCover(''); }
+  return `从复盘工作台导入：${(st.products || []).length} 个产品、${(st.camps || []).length} 个活动、${n} 条操作${rowsN ? `、${rowsN} 行报表数据` : ''}`;
 }
 /** This page's own backup (all records) back in: the newer edit of each record wins. */
 async function importOwnBackup(j) {
@@ -2044,22 +2148,350 @@ async function importOwnBackup(j) {
 }
 async function importFiles(files) {
   const msgs = [];
-  for (const f of files) {
+  const acc = { touched: new Set(), reports: 0, bulkAt: '', opsAdded: 0 };
+  // reports first, then bulk files from the oldest download on: each download is compared with the one before it
+  const list = [...files].sort((a, b) => (/\.json$/i.test(a.name) ? 0 : 1) - (/\.json$/i.test(b.name) ? 0 : 1) || (a.lastModified || 0) - (b.lastModified || 0));
+  for (const f of list) {
     try {
       if (/\.json$/i.test(f.name)) {
         const j = JSON.parse(await f.text());
-        if (j && j.app === 'sp-ad-review') msgs.push(await importOldBackup(j));
+        if (j && j.app === 'sp-ad-review') { msgs.push(await importOldBackup(j)); acc.reports++; }
         else if (j && j.app === 'sp-light-review') msgs.push(await importOwnBackup(j));
         else msgs.push(`${f.name}：不是这两个工作台的备份文件`);
-      } else msgs.push(await importSheetFile(f));
-    } catch (e) { msgs.push(`${f.name}：读不了（${(e && e.message) || e}）`); }
+      } else msgs.push(await importSheetFile(f, acc));
+    } catch (e) { console.warn(e); msgs.push(`${f.name}：读不了（${(e && e.message) || e}）`); }
   }
   const moved = await reassign();
   if (moved) msgs.push(`按产品的活动名规则分好了 ${moved} 个活动`);
+  if (acc.touched.size) await rebuildCday(acc.touched);
+  if (acc.reports || acc.bulkAt) await saveCover(acc.bulkAt);
+  if (hasReports() && (acc.reports || acc.opsAdded)) {
+    await computeEffects();
+    const ready = ops().filter((o) => { const e = effOf(o.id); return e && e.data.status === 'ready'; }).length;
+    const wait = ops().filter((o) => { const e = effOf(o.id); return e && e.data.status === 'wait'; }).length;
+    if (ready || wait) msgs.push(`调整效果：${ready} 条已经能看前后对比${wait ? `，${wait} 条还在等后面几天的报表` : ''}`);
+  }
   return msgs;
 }
 function backupText() {
   return JSON.stringify({ app: 'sp-light-review', version: 1, exportedAt: new Date().toISOString(), records: [...S.recs.values()].map(({ id, kind, data, mtime, deleted }) => ({ id, kind, data, mtime, deleted })) });
+}
+
+// ============ step 2: reports kept on this computer → daily sums and the effect of each change go to the cloud ============
+const REP_TYPES = ['st', 'tg', 'pl', 'cp', 'ap', 'sis'];
+const SUM_ORDER = ['cp', 'pl', 'tg', 'st'];       // the best source of a campaign's day comes first
+const TY_CN = { st: '搜索词报告', tg: '投放报告', pl: '广告位报告', cp: '广告活动报告', ap: '推广的商品报告', sis: '搜索词展示量份额', bulk: '后台批量表' };
+const BASIS_CN = { st: '按搜索词报告', tg: '按投放报告', pl: '按广告位报告', cp: '按活动报告' };
+const R = { files: [], segs: new Map(), busy: false, again: false };
+const monthOf = (d) => d.slice(0, 7);
+function monthsIn(from, to) {
+  const out = [];
+  let m = monthOf(from);
+  const end = monthOf(to);
+  while (m <= end && out.length < 400) { out.push(m); const [y, mm] = m.split('-').map(Number); m = mm === 12 ? `${y + 1}-01` : `${y}-${pad(mm + 1)}`; }
+  return out;
+}
+const bkey = (ty, m, cid) => `${ty}|${m}|${cid}`;
+const cdayId = (m, cid) => `cday|${m}|${cid}`;
+const effId = (opId) => `eff|${opId}`;
+
+// ---- what was imported: per type and campaign, the days covered ----
+function rebuildSegs() {
+  const raw = new Map();
+  for (const f of R.files) {
+    if (!REP_TYPES.includes(f.ty)) continue;
+    for (const cid of f.cids || []) {
+      const r = (f.ranges && f.ranges[cid]) || [f.from, f.to];
+      const k = f.ty + '|' + cid;
+      if (!raw.has(k)) raw.set(k, []);
+      raw.get(k).push([r[0], r[1]]);
+    }
+  }
+  R.segs = new Map();
+  for (const [k, list] of raw) {
+    list.sort((a, b) => a[0].localeCompare(b[0]));
+    const out = [];
+    for (const [a, b] of list) { const last = out[out.length - 1]; if (last && a <= addDays(last[1], 1)) { if (b > last[1]) last[1] = b; } else out.push([a, b]); }
+    R.segs.set(k, out);
+  }
+}
+const segsOf = (ty, cid) => R.segs.get(ty + '|' + cid) || [];
+const hasData = (ty, cid) => segsOf(ty, cid).length > 0;
+async function loadReports() { try { R.files = await DB.all('files'); } catch { R.files = []; } rebuildSegs(); }
+const hasReports = () => R.files.some((f) => REP_TYPES.includes(f.ty));
+
+// ---- rows, kept per type, month and campaign ----
+const bucketCache = new Map();
+async function bucket(ty, m, cid) {
+  const k = bkey(ty, m, cid);
+  if (bucketCache.has(k)) return bucketCache.get(k);
+  const b = await DB.get('rep', k);
+  const rows = b ? b.rows : [];
+  bucketCache.set(k, rows);
+  return rows;
+}
+async function rowsOf(ty, cid, from, to) {
+  const out = [];
+  for (const m of monthsIn(from, to)) for (const r of await bucket(ty, m, cid)) if (r.d >= from && r.d <= to) out.push(r);
+  return out;
+}
+/**
+ * A daily report into the buckets: for each campaign in it, its rows of this type over the report's days replace what was there
+ * (a newer download of the same days wins; a campaign missing from the file keeps its rows). Returns the touched "month|campaign" keys.
+ */
+async function storeRows(ty, rows, from, to, meta) {
+  const byC = new Map();
+  for (const r of rows) {
+    if (!r.d || !r.c) continue;
+    const cid = campId(r.c);
+    let a = byC.get(cid);
+    if (!a) byC.set(cid, (a = []));
+    const { c, d2, ...x } = r;
+    a.push(x);
+  }
+  const touched = new Set();
+  for (const [cid, list] of byC) {
+    const [f0, t0] = (meta.ranges && meta.ranges[cid]) || [from, to];
+    const byM = new Map();
+    for (const x of list) { const m = monthOf(x.d); if (!byM.has(m)) byM.set(m, []); byM.get(m).push(x); }
+    const puts = [];
+    for (const m of monthsIn(f0, t0)) {
+      const k = bkey(ty, m, cid);
+      const old = await DB.get('rep', k);
+      const keep = old ? old.rows.filter((x) => x.d < f0 || x.d > t0) : [];
+      const add = byM.get(m) || [];
+      if (!old && !add.length) continue;
+      touched.add(m + '|' + cid);
+      if (!keep.length && !add.length) await DB.del('rep', k);
+      else puts.push({ k, ty, m, cid, rows: keep.concat(add) });
+    }
+    if (puts.length) await DB.putMany('rep', puts);
+  }
+  const f = { name: meta.name, ty, from, to, rows: rows.length, cids: [...byC.keys()], at: Date.now() };
+  if (meta.ranges) f.ranges = meta.ranges;
+  await DB.add('files', f);
+  R.files.push(f);
+  rebuildSegs();
+  bucketCache.clear();
+  return touched;
+}
+async function clearReports() {
+  await DB.clear('rep'); await DB.clear('files'); await DB.clear('snap');
+  R.files = []; rebuildSegs(); bucketCache.clear();
+}
+
+// ---- daily sums per campaign and month (synced: the phone draws its charts from them) ----
+async function rebuildCday(touched) {
+  const puts = [], dels = [];
+  for (const key of touched) {
+    const i = key.indexOf('|');
+    const m = key.slice(0, i), cid = key.slice(i + 1);
+    const days = {};
+    for (let si = 0; si < SUM_ORDER.length; si++) {
+      const rows = await bucket(SUM_ORDER[si], m, cid);
+      if (!rows.length) continue;
+      const by = new Map();
+      for (const r of rows) { const dd = r.d.slice(8, 10); let a = by.get(dd); if (!a) by.set(dd, (a = [0, 0, 0, 0, 0])); a[0] += r.i || 0; a[1] += r.k || 0; a[2] += r.s || 0; a[3] += r.o || 0; a[4] += r.sa || 0; }
+      for (const [dd, a] of by) if (!days[dd]) days[dd] = [a[0], a[1], Math.round(a[2] * 100) / 100, a[3], Math.round(a[4] * 100) / 100, si];
+    }
+    const d = {};
+    for (const dd of Object.keys(days).sort()) d[dd] = days[dd];
+    const id = cdayId(m, cid);
+    const old = rec(id);
+    if (!Object.keys(d).length) { if (old) dels.push(id); continue; }
+    const data = { cid, m, d };
+    if (!old || JSON.stringify(old.data) !== JSON.stringify(data)) puts.push({ kind: 'cday', id, data });
+  }
+  if (puts.length) await saveMany(puts);
+  for (const id of dels) await remove(id);
+  return puts.length;
+}
+/** Day-by-day sums of some campaigns from the synced summaries: [{d, i, k, s, o, sa}] for every day from..to. */
+function cdaySeries(cids, from, to) {
+  const by = new Map();
+  for (const cid of cids) {
+    for (const m of monthsIn(from, to)) {
+      const r = rec(cdayId(m, cid));
+      if (!r) continue;
+      for (const [dd, a] of Object.entries(r.data.d || {})) {
+        const d = `${m}-${dd}`;
+        if (d < from || d > to) continue;
+        const x = by.get(d) || [0, 0, 0, 0, 0];
+        for (let i = 0; i < 5; i++) x[i] += a[i] || 0;
+        by.set(d, x);
+      }
+    }
+  }
+  const out = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) { const a = by.get(d) || [0, 0, 0, 0, 0]; out.push({ d, i: a[0], k: a[1], s: Math.round(a[2] * 100) / 100, o: a[3], sa: Math.round(a[4] * 100) / 100 }); }
+  return out;
+}
+const sumOf = (list) => list.reduce((a, x) => ({ i: a.i + x.i, k: a.k + x.k, s: a.s + x.s, o: a.o + x.o, sa: a.sa + x.sa }), { i: 0, k: 0, s: 0, o: 0, sa: 0 });
+/** The latest day any summary report reaches (from the synced cover record). */
+function dataEnd() {
+  const c = rec('cover');
+  if (!c) return '';
+  let end = '';
+  for (const ty of SUM_ORDER) { const t = c.data.types && c.data.types[ty]; if (t && t.to > end) end = t.to; }
+  return end;
+}
+async function saveCover(bulkAt) {
+  const types = {};
+  for (const f of R.files) {
+    if (!REP_TYPES.includes(f.ty)) continue;
+    const t = types[f.ty] || (types[f.ty] = { from: f.from, to: f.to, files: 0 });
+    if (f.from < t.from) t.from = f.from;
+    if (f.to > t.to) t.to = f.to;
+    t.files++;
+  }
+  const old = rec('cover');
+  const bulk = bulkAt && (!old || !old.data.bulk || bulkAt > old.data.bulk) ? bulkAt : (old && old.data.bulk) || '';
+  const sorted = {};
+  for (const k of Object.keys(types).sort()) sorted[k] = types[k];
+  if (old && JSON.stringify(old.data.types) === JSON.stringify(sorted) && old.data.bulk === bulk) return;
+  await save('cover', 'cover', { types: sorted, bulk, at: Date.now(), dev: S.devName });
+}
+
+// ---- the effect of each change: the days before it against the days after (same length) ----
+const nEff = () => Math.max(1, Math.min(30, Math.round(Number(settings().effectDays) || 3)));
+const toneOf = (v) => (/有效|起量了|已止损|多出单了|曝光起来了/.test(v) ? 'g' : /降多了|订单少了|没起量|还在花钱|多花了钱|还有花费/.test(v) ? 'r' : 'n');
+function opScope(d) {
+  if (d.act === 'neg') return 'neg';
+  if (d.act === 'harvest') return 'harvest';
+  if (d.act === 'place') return 'place';
+  if (d.lvl === 'campaign' || !d.t) return 'camp';
+  return 'target';
+}
+/** Is there data for from..to? ready / wait (the days after are not out yet) / nobefore / nodata */
+function readiness(ty, cid, from, to) {
+  const segs = segsOf(ty, cid);
+  if (!segs.length) return { status: 'nodata' };
+  const seg = segs.find(([a, b]) => a <= from && b >= from);
+  if (seg) return seg[1] >= to ? { status: 'ready', until: seg[1] } : { status: 'wait', until: seg[1], wait: daysBetween(seg[1], to) };
+  const last = segs[segs.length - 1];
+  if (last[1] < from) return { status: 'wait', until: last[1], wait: daysBetween(last[1], to) };
+  const after = segs.find(([a]) => a > from);
+  return { status: 'nobefore', since: after ? after[0] : segs[0][0] };
+}
+async function effectOf(o, n) {
+  const d = o.data;
+  const from = addDays(d.d, -n), to = addDays(d.d, n - 1);
+  const scope = opScope(d);
+  let ty = '', rows = [], cidR = d.cid, wide = '';
+  if (scope === 'target') {
+    ty = hasData('tg', d.cid) ? 'tg' : hasData('st', d.cid) ? 'st' : '';
+    if (ty) { const t = normTerm(d.t); rows = (await rowsOf(ty, d.cid, from, to)).filter((r) => normTerm(r.t) === t && (!d.m || !r.m || r.m === d.m)); }
+  } else if (scope === 'neg') {
+    ty = hasData('st', d.cid) ? 'st' : '';
+    if (ty) { const q = normTerm(d.t); rows = (await rowsOf('st', d.cid, from, to)).filter((r) => r.q === q); }
+  } else if (scope === 'harvest') {
+    // the search term across the product's campaigns
+    const c = rec(d.cid);
+    const cids = c && c.data.pid ? campsOfP(c.data.pid).map((x) => x.id) : [d.cid];
+    const withSt = cids.filter((x) => hasData('st', x));
+    if (withSt.length) {
+      ty = 'st'; cidR = withSt.includes(d.cid) ? d.cid : withSt[0];
+      const q = normTerm(d.t);
+      for (const x of withSt) for (const r of await rowsOf('st', x, from, to)) if (r.q === q) rows.push(r);
+    }
+  } else if (scope === 'place' && hasData('pl', d.cid)) {
+    ty = 'pl';
+    rows = (await rowsOf('pl', d.cid, from, to)).filter((r) => r.pl === d.pl);
+  } else {
+    ty = SUM_ORDER.find((x) => hasData(x, d.cid)) || '';
+    if (ty) rows = await rowsOf(ty, d.cid, from, to);
+    if (scope === 'place') wide = 'camp';
+  }
+  if (!ty) return { status: 'nodata', need: scope === 'neg' || scope === 'harvest' ? 'st' : scope === 'place' ? 'pl' : '' };
+  const rd = readiness(ty, cidR, from, to);
+  if (rd.status !== 'ready') return { status: rd.status, basis: ty, until: rd.until || '', wait: rd.wait || 0, since: rd.since || '' };
+  const res = RV.opEffect({ ...d, scope: wide }, rows, n, rd.until);
+  if (!res.ready) return { status: 'wait', basis: ty, until: rd.until, wait: res.wait || 1 };
+  const pick = (x) => ({ i: x.i, k: x.k, s: Math.round(x.s * 100) / 100, o: x.o, sa: Math.round(x.sa * 100) / 100 });
+  return { status: 'ready', basis: ty, until: rd.until, verdict: res.verdict, tone: toneOf(res.verdict), text: res.text, b: pick(res.before), a: pick(res.after), wide };
+}
+/** Work out (again) the effect of every change; only what changed is saved, so it is cheap to call after each import or sync. */
+async function computeEffects() {
+  if (!hasReports()) return 0;
+  if (R.busy) { R.again = true; return 0; }
+  R.busy = true;
+  bucketCache.clear();
+  let n = 0;
+  try {
+    const k = nEff();
+    const puts = [];
+    const keep = new Set();
+    for (const o of ops()) {
+      if (!o.data.d || !o.data.cid) continue;
+      const id = effId(o.id);
+      keep.add(id);
+      const data = { op: o.id, n: k, ...(await effectOf(o, k)) };
+      const old = rec(id);
+      if (!old || JSON.stringify(old.data) !== JSON.stringify(data)) puts.push({ kind: 'eff', id, data });
+    }
+    for (const e of live('eff')) if (!keep.has(e.id)) await remove(e.id);
+    if (puts.length) await saveMany(puts);
+    n = puts.length;
+  } finally {
+    R.busy = false;
+    bucketCache.clear();
+    if (R.again) { R.again = false; Effects.soon(300); }
+  }
+  return n;
+}
+const Effects = {
+  timer: null,
+  soon(ms = 1500) {
+    if (!hasReports()) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(async () => { try { if (await computeEffects()) afterRemote(); } catch (e) { console.warn('effects', e); } }, ms);
+  },
+};
+const effOf = (opId) => rec(effId(opId));
+
+// ---- changes made in the console: found by comparing a bulk download with the last one ----
+function snapOf(st, c, at, kind, file) {
+  const k = ckey(c.c);
+  return {
+    k, c: c.c, at, kind, file, budget: fin(c.budget) ? c.budget : null, state: c.state || '', place: c.place || null, strat: c.strat || '',
+    targets: st.targets.filter((t) => ckey(t.c) === k).map((t) => ({ g: t.g, t: t.t, m: t.m, kind: t.kind, bid: t.bid, state: t.state })),
+    negs: st.negs.filter((x) => ckey(x.c) === k).map((x) => ({ g: x.g, t: x.t, m: x.m })),
+  };
+}
+const asStruct = (x) => ({ camps: [{ c: x.c, budget: x.budget, state: x.state, place: x.place, strat: x.strat }], targets: x.targets.map((t) => ({ ...t, c: x.c })), negs: x.negs.map((n) => ({ ...n, c: x.c })) });
+function sameChange(o, x, lvl) {
+  if (!(o.act === x.act || (o.act === 'acos' && x.act === 'cut'))) return false;
+  const close = (a, b, tol) => !fin(a) || !fin(b) || Math.abs(a - b) < tol;
+  if (x.act === 'place') return o.pl === x.pl && close(o.to, x.to, 0.6);
+  if (x.act === 'strategy') return !o.to || o.to === x.to;
+  if (lvl === 'campaign') return (o.lvl === 'campaign' || !o.t) && close(o.to, x.to, 0.011);
+  return normTerm(o.t) === normTerm(x.t) && (lvl === 'term' || !o.m || o.m === x.m) && close(o.to, x.to, 0.011);
+}
+async function bulkChanges(st, file, at) {
+  const out = { kind: st.kind, compared: 0, older: 0, same: 0, fresh: 0, added: 0, since: '' };
+  const snaps = [], newOps = [];
+  const mine = ops().filter((o) => o.data.src !== 'bulk');
+  for (const c of st.camps) {
+    const prev = await DB.get('snap', ckey(c.c));
+    const next = snapOf(st, c, at, st.kind, file);
+    if (st.kind === 'create') { if (!prev) snaps.push(next); continue; }   // a builder file only starts the comparison
+    if (prev && prev.kind === 'download' && prev.at > at) { out.older++; continue; }
+    snaps.push(next);
+    if (!prev) { out.fresh++; continue; }
+    out.compared++;
+    if (prev.kind === 'create') out.sinceCreate = true;
+    else if (!out.since || prev.at < out.since) out.since = prev.at;
+    const cid = campId(c.c);
+    for (const x of RV.diffStruct(asStruct(prev), asStruct(next))) {
+      const lvl = x.lvl === 'negative' ? 'term' : x.lvl;
+      if (mine.some((o) => o.data.cid === cid && o.data.d >= addDays(prev.at, -1) && o.data.d <= at && sameChange(o.data, x, lvl))) { out.same++; continue; }
+      newOps.push({ kind: 'op', id: uid('o'), data: { d: at, cid, lvl, act: x.act, g: x.g || '', t: x.t || '', m: x.m || '', pl: x.pl || '', from: x.from ?? null, to: x.to ?? null, reason: '', note: `后台改的 · ${file}`, src: 'bulk', dev: S.devName } });
+    }
+  }
+  if (snaps.length) await DB.putMany('snap', snaps);
+  if (newOps.length) await saveMany(newOps);
+  out.added = newOps.length;
+  return out;
 }
 
 // ============ shell: wooden side bar (an icon rail on a phone), title bar with the cloud pill ============
@@ -2076,7 +2508,7 @@ function renderSide() {
   let h = `<div class="brand">${icon('sprout', 26)}<div>SP 复盘随手记<small>手机随手记 · 电脑导报表</small></div></div>`;
   for (const [g, items] of NAV) {
     h += `<div class="grp">${g}</div>`;
-    for (const [k, l, ic] of items) h += `<button class="nav${on(k) ? ' on' : ''}" data-go="#/${k}" title="${l}">${icon(ic, 24)}<span class="lbl">${l}</span>${k === 'home' && due ? `<span class="bd">${due}</span>` : ''}${k === 'auto' ? '<span class="tg">下一版</span>' : ''}</button>`;
+    for (const [k, l, ic] of items) h += `<button class="nav${on(k) ? ' on' : ''}" data-go="#/${k}" title="${l}">${icon(ic, 24)}<span class="lbl">${l}</span>${k === 'home' && due ? `<span class="bd">${due}</span>` : ''}</button>`;
   }
   h += `<div class="foot">数据先存在这台设备上，连上云端后手机和电脑自动同步</div>`;
   $('#side').innerHTML = h;
@@ -2099,9 +2531,19 @@ async function render() {
   if (r.page === 'record' || r.page === 'edit') afterRecordRender();
 }
 const emptyBox = (title, text, btn) => `<div class="empty"><b>${esc(title)}</b>${text}${btn ? `<p style="margin-top:12px">${btn}</p>` : ''}</div>`;
+/** What the reports say about a change: the verdict, or why there is none yet. */
+function effLine(o) {
+  const e = effOf(o.id);
+  if (!e) return '';
+  const x = e.data;
+  if (x.status === 'ready') return `<div class="eff ${x.tone}"><b>${esc(x.verdict)}</b><span>${esc(x.text)}</span><small>调整前后各 ${x.n} 天 · ${esc(BASIS_CN[x.basis] || '')}</small></div>`;
+  if (x.status === 'wait') return `<div class="eff w">等报表：还差 ${x.wait} 天的数据（${esc(TY_CN[x.basis] || '报表')}到 ${md(x.until)}）</div>`;
+  if (x.status === 'nobefore') return `<div class="eff w">调整前没有报表数据（${esc(TY_CN[x.basis] || '报表')}从 ${md(x.since)} 开始），没法对比</div>`;
+  return `<div class="eff w">还没有这个活动的${esc(x.need ? TY_CN[x.need] : '报表')}，导入后自动对比</div>`;
+}
 const opLine = (o, opt = {}) => {
   const d = o.data;
-  return `<div class="item"><div class="bx"><div class="t1">${actTag(d.act)}<span>${esc(objText(d))}</span><span>${esc(chgText(d))}</span>${opt.camp ? `<a href="#/camp/${encodeURIComponent(d.cid)}" class="muted" style="font-weight:600;font-size:13px">${esc(campName(d.cid))}</a>` : ''}</div>${d.reason || d.note ? `<div class="t2">${esc([d.reason, d.note].filter(Boolean).join(' · '))}</div>` : ''}<div class="t3">${esc(d.d || '')}${d.src ? ' · ' + esc(SRC_CN[d.src] || d.src) : ''}${d.seen ? ' · 已回看' : ''}</div></div><div class="ops">${opt.seen ? `<button class="btn sm" data-seen="${esc(o.id)}">看过了</button>` : ''}<a class="btn sm" href="#/edit/${encodeURIComponent(o.id)}">改</a><button class="btn del" data-del="${esc(o.id)}" aria-label="删除这条">×</button></div></div>`;
+  return `<div class="item"><div class="bx"><div class="t1">${actTag(d.act)}<span>${esc(objText(d))}</span><span>${esc(chgText(d))}</span>${opt.camp ? `<a href="#/camp/${encodeURIComponent(d.cid)}" class="muted" style="font-weight:600;font-size:13px">${esc(campName(d.cid))}</a>` : ''}</div>${d.reason || d.note ? `<div class="t2">${esc([d.reason, d.note].filter(Boolean).join(' · '))}</div>` : ''}<div class="t3">${esc(d.d || '')}${d.src ? ' · ' + esc(SRC_CN[d.src] || d.src) : ''}${d.seen ? ' · 已回看' : ''}</div>${effLine(o)}</div><div class="ops">${opt.seen ? `<button class="btn sm" data-seen="${esc(o.id)}">看过了</button>` : ''}<a class="btn sm" href="#/edit/${encodeURIComponent(o.id)}">改</a><button class="btn del" data-del="${esc(o.id)}" aria-label="删除这条">×</button></div></div>`;
 };
 
 // ============ 首页: what to review today ============
@@ -2112,8 +2554,9 @@ function pHome() {
   const week = all.filter((o) => o.data.d && daysBetween(o.data.d, t) < 7 && daysBetween(o.data.d, t) >= 0).length;
   const { due, later } = dueReviews(t);
   const eff = dueEffects(t);
-  const n = Math.max(1, Number(settings().effectDays) || 3);
+  const n = nEff();
   const todo = due.length + eff.length;
+  const effReady = eff.filter((o) => { const e = effOf(o.id); return e && e.data.status === 'ready'; }).length;
   const doneToday = live('done').filter((x) => x.data.at === t).length + all.filter((o) => o.data.seen === t).length;
   const pct = todo + doneToday ? Math.round((doneToday / (todo + doneToday)) * 100) : 100;
   if (!products().length && !campaigns().length && !all.length) {
@@ -2124,15 +2567,38 @@ function pHome() {
     const names = b.camps.map((c) => c.data.name);
     return `<div class="item"><div class="bx"><div class="t1"><span class="tag ${b.late ? 'r' : 'g'}">第 ${b.n} 天复盘</span>${esc(p ? p.data.name : '没分产品')} · ${md(b.launch)} 上线的 ${b.camps.length} 个活动</div><div class="t2">${b.late ? `已经晚了 ${b.late} 天` : '今天该看了'} · 看上线以来每个词的点击和订单，按规则调整，调完记一条</div><div class="t3">${esc(names.slice(0, 3).join('、'))}${names.length > 3 ? ` 等 ${names.length} 个` : ''}</div></div><div class="ops"><a class="btn sm" href="#/record?c=${encodeURIComponent(b.camps[0].id)}">记一条</a><button class="btn green sm" data-done="${esc(b.id)}" data-pid="${esc(b.pid)}" data-launch="${esc(b.launch)}" data-n="${b.n}">复盘完了</button></div></div>`;
   }).join('');
-  const ef = eff.map((o) => opLine(o, { camp: true, seen: true })).join('');
+  const ef = eff.slice(0, 6).map((o) => opLine(o, { camp: true, seen: true })).join('') + (eff.length > 6 ? `<p style="text-align:center;margin:4px 0 0"><a class="btn sm" href="#/auto">还有 ${eff.length - 6} 条，去自动复盘看全部</a></p>` : '');
   return `${topBar('home')}
   <div class="card"><h2>${icon('sprout', 24)}今天 ${t} <small>${weekOf(t)}</small></h2>
     <div class="prog"><div class="bar" title="今天的复盘进度"><b style="width:${pct}%"></b></div><span>${todo ? `还有 ${todo} 件要看` : '今天要看的都看完了'}</span></div>
-    <div class="kpis" style="margin:14px 0 0"><div class="kpi"><i>要复盘</i><b>${due.length}</b><small>到了复盘日的上线批次</small></div><div class="kpi"><i>该回头看</i><b>${eff.length}</b><small>${n} 天前或更早的调整</small></div><div class="kpi"><i>今天记了</i><b>${todays.length}</b><small>本周 ${week} 条</small></div><div class="kpi"><i>待上传</i><b>${Sync.pending()}</b><small>${Sync.ready() ? '联网后自动上传' : '还没连云端'}</small></div></div>
-    <p style="margin:14px 0 0"><a class="btn green" href="#/record">＋ 记一条调整</a></p></div>
+    <div class="kpis" style="margin:14px 0 0"><div class="kpi"><i>要复盘</i><b>${due.length}</b><small>到了复盘日的上线批次</small></div><div class="kpi"><i>该回头看</i><b>${eff.length}</b><small>${effReady ? `${effReady} 条效果出来了` : `${n} 天前或更早的调整`}</small></div><div class="kpi"><i>今天记了</i><b>${todays.length}</b><small>本周 ${week} 条</small></div><div class="kpi"><i>待上传</i><b>${Sync.pending()}</b><small>${Sync.ready() ? '联网后自动上传' : '还没连云端'}</small></div></div>
+    <p style="margin:14px 0 0"><a class="btn green" href="#/record">＋ 记一条调整</a></p>${freshLine()}</div>
   <div class="grid"><div class="card c6"><h2>${icon('bell', 22)}今天要复盘的<small>按上线日期算：第 ${nodesOf().join('、')} 天</small></h2>${rv || emptyBox('今天没有到期的复盘', later.length ? `下一个：${esc((prodOf(later[0].pid) || { data: { name: '没分产品' } }).data.name)} · ${md(later[0].launch)} 上线 · 第 ${later[0].n} 天（${md(later[0].on)}）` : '在“产品与活动”里给活动填上线日期，或导入建广告批量文件，就会按天提醒')}</div>
-  <div class="card c6"><h2>${icon('cal', 22)}该回头看效果的调整<small>做了 ${n} 天以上</small></h2>${ef || emptyBox('没有要回头看的', `调整做了 ${n} 天以后会出现在这里。下一版在电脑导入报表后，这里直接显示有没有效果。`)}</div></div>
+  <div class="card c6"><h2>${icon('cal', 22)}该回头看效果的调整<small>调整前后各 ${n} 天对比</small></h2>${ef || emptyBox('没有要回头看的', `调整做了 ${n} 天以后会出现在这里。电脑上导入了报表，这里直接显示有没有效果。`)}</div></div>
+  ${productWeek()}
   <div class="card"><h2>${icon('pen', 22)}今天的记录<span class="sp"></span><a class="btn sm" href="#/history">看全部历史</a></h2>${todays.map((o) => opLine(o, { camp: true })).join('') || emptyBox('今天还没记', '调完广告随手点右下角的 ＋，十秒记一条')}</div>`;
+}
+
+/** How fresh the report data is (the phone sees it too). */
+function freshLine() {
+  const c = rec('cover');
+  if (!c) return `<p class="fresh">还没导入过报表：在电脑上打开"自动复盘"，拖入搜索词、投放、广告位报告（时间单位选"每日"），调整效果就会自动算出来。</p>`;
+  const end = dataEnd();
+  const age = end ? daysBetween(end, today()) : null;
+  const bulk = c.data.bulk;
+  return `<p class="fresh">报表数据到 <b>${end ? md(end) : '—'}</b>${age != null ? `（${age === 0 ? '今天' : `${age} 天前`}）` : ''}${age != null && age > 3 ? ' <span class="tag a">该在电脑上导入新报表了</span>' : ''} · 后台批量表 ${bulk ? `<b>${md(bulk)}</b>` : '还没导入'}</p>`;
+}
+/** Each product's last 7 days of data against the 7 before, from the daily sums in the cloud. */
+function productWeek() {
+  const end = dataEnd();
+  if (!end) return '';
+  const from = addDays(end, -13);
+  const groups = products().map((p) => ({ name: p.data.name, color: p.data.color, cids: campsOfP(p.id).map((c) => c.id) }));
+  const un = campaigns().filter((c) => !c.data.pid).map((c) => c.id);
+  if (un.length) groups.push({ name: '没分产品', color: '#c9b48f', cids: un });
+  const rows = groups.map((g) => ({ ...g, ser: cdaySeries(g.cids, from, end) })).filter((g) => g.ser.some((x) => x.s || x.k));
+  if (!rows.length) return '';
+  return `<div class="card"><h2>${icon('chart', 22)}最近 7 天<small>到 ${md(end)}，和前 7 天比</small></h2>${rows.map((g) => `<div class="pw"><div class="pw-h"><i style="background:${esc(g.color || PCOL[0])}"></i>${esc(g.name)}</div>${weekCompare(g.ser).html}</div>`).join('')}</div>`;
 }
 
 // ============ 快速记录 ============
@@ -2225,6 +2691,7 @@ async function saveOp(again) {
     reason: F.reason, note: F.note.trim(), src: old ? old.data.src : S.dev, dev: old ? old.data.dev : S.devName,
   };
   await save('op', F.id || uid('o'), data);
+  Effects.soon();
   // the campaign remembers the latest budget, state and strategy it was given
   const c = rec(F.cid);
   if (c && !F.id) {
@@ -2266,7 +2733,7 @@ function pCamp(r) {
   const c = rec(r.id);
   if (!c) return `${topBar('camp')}<div class="card">${emptyBox('没找到这个活动', '可能在另一台设备上删掉了。', '<a class="btn" href="#/history">回广告历史</a>')}</div>`;
   const H = S.hist;
-  if (H.cid !== c.id) { H.cid = c.id; H.f = 'all'; H.kq = ''; H.tmore = false; }
+  if (H.cid !== c.id) { H.cid = c.id; H.f = 'all'; H.kq = ''; H.tmore = false; H.cday = ''; }
   const p = c.data.pid ? prodOf(c.data.pid) : null;
   const os = opsOfC(c.id);
   const cnt = (k) => os.filter((o) => k === 'all' || opKind(o.data) === k).length;
@@ -2277,10 +2744,26 @@ function pCamp(r) {
   return `${topBar('camp', c.data.name)}
   <div class="card"><div class="row"><a class="btn sm" href="#/history">‹ 广告历史</a><span style="flex:1"></span><a class="btn green" href="#/record?c=${encodeURIComponent(c.id)}">＋ 给这个活动记一条</a></div>
     <table class="tbl" style="margin-top:12px"><tbody>${facts.map(([k, v]) => `<tr><th style="width:110px">${k}</th><td>${v}</td></tr>`).join('')}</tbody></table></div>
+  ${campChartCard(c)}
   <div class="card"><h2>${icon('scroll', 22)}调整时间线<small>${os.length} 条 · 最近的在上面</small></h2>
     <div class="row" style="margin-bottom:10px"><div class="seg">${[['all', '全部'], ['bid', '出价与状态'], ['set', '活动设置'], ['term', '否定与加词']].map(([k, l]) => `<button class="${H.f === k ? 'on' : ''}" data-hf="${k}">${l} ${cnt(k)}</button>`).join('')}</div><span style="flex:1"></span><input class="inp" id="kQ" value="${esc(H.kq)}" placeholder="搜关键词、原因" style="max-width:240px;min-height:40px" autocomplete="off"></div>
     <div id="tlList">${campTl(c)}</div>
-    <p class="note" style="margin-top:8px">下一版：电脑导入报表后，这里加上每天的花费、订单走势，每条调整显示前后几天的效果。</p></div>`;
+  </div>`;
+}
+function campChartCard(c) {
+  const end = dataEnd();
+  if (!end) return '';
+  const H = S.hist;
+  const span = H.span || 30;
+  const from = addDays(end, -(span - 1));
+  const ser = cdaySeries([c.id], from, end);
+  if (!ser.some((x) => x.i || x.s || x.k)) return `<div class="card"><h2>${icon('chart', 22)}每天的花费和订单</h2>${emptyBox('报表里还没有这个活动', '导入含这个活动的报表后，这里显示每天的走势')}</div>`;
+  const marks = new Map();
+  for (const o of opsOfC(c.id)) if (o.data.d >= from && o.data.d <= end) { if (!marks.has(o.data.d)) marks.set(o.data.d, []); marks.get(o.data.d).push(o); }
+  const sel = H.cday && H.cday >= from && H.cday <= end ? H.cday : '';
+  return `<div class="card"><h2>${icon('chart', 22)}每天的花费和订单<small>到 ${md(end)} · 最近 7 天和前 7 天比</small><span class="sp"></span><span class="chips sm">${[30, 60, 90].map((n) => `<button class="chip${span === n ? ' on' : ''}" data-span="${n}">${n} 天</button>`).join('')}</span></h2>
+    ${weekCompare(ser).html}
+    ${trendChart(ser, marks, sel)}${dayDetail(ser.find((x) => x.d === sel), marks.get(sel))}</div>`;
 }
 
 function campTl(c) {
@@ -2289,16 +2772,46 @@ function campTl(c) {
   const list = opsOfC(c.id).filter((o) => (H.f === 'all' || opKind(o.data) === H.f) && (!kq || `${o.data.t} ${AUTO_CN[o.data.t] || ''} ${o.data.reason} ${o.data.note} ${actCn(o.data.act)}`.toLowerCase().includes(kq))).sort((a, b) => (b.data.d || '').localeCompare(a.data.d || '') || b.mtime - a.mtime);
   const days = [...new Set(list.map((o) => o.data.d))];
   const shown = days.slice(0, H.tmore ? 400 : 30);
-  const card = (o) => { const d = o.data; return `<div class="item"><div class="bx"><div class="t1">${actTag(d.act)}${d.lvl !== 'campaign' && d.t ? `<a href="#" data-kq="${esc(d.t)}" title="只看这个词">${esc(objText(d))}</a>` : `<span>${esc(objText(d))}</span>`}<span>${esc(chgText(d))}</span></div>${d.reason || d.note ? `<div class="t2">${esc([d.reason, d.note].filter(Boolean).join(' · '))}</div>` : ''}<div class="t3">${esc(SRC_CN[d.src] || d.src || '')}${d.dev ? ' · ' + esc(d.dev) : ''}${d.seen ? ` · ${md(d.seen)} 回看过` : ''}</div></div><div class="ops"><a class="btn sm" href="#/edit/${encodeURIComponent(o.id)}">改</a><button class="btn del" data-del="${esc(o.id)}" aria-label="删除这条">×</button></div></div>`; };
+  const card = (o) => { const d = o.data; return `<div class="item"><div class="bx"><div class="t1">${actTag(d.act)}${d.lvl !== 'campaign' && d.t ? `<a href="#" data-kq="${esc(d.t)}" title="只看这个词">${esc(objText(d))}</a>` : `<span>${esc(objText(d))}</span>`}<span>${esc(chgText(d))}</span></div>${d.reason || d.note ? `<div class="t2">${esc([d.reason, d.note].filter(Boolean).join(' · '))}</div>` : ''}<div class="t3">${esc(SRC_CN[d.src] || d.src || '')}${d.dev ? ' · ' + esc(d.dev) : ''}${d.seen ? ` · ${md(d.seen)} 回看过` : ''}</div>${effLine(o)}</div><div class="ops"><a class="btn sm" href="#/edit/${encodeURIComponent(o.id)}">改</a><button class="btn del" data-del="${esc(o.id)}" aria-label="删除这条">×</button></div></div>`; };
   return `${H.kq ? `<p class="note">只看含“${esc(H.kq)}”的 ${list.length} 条 · <a href="#" data-kq="">看全部</a></p>` : ''}
     <div class="tl">${shown.map((d) => `<div class="tday"><h3>${d}<small>${weekOf(d)}${c.data.launch ? ` · 上线第 ${daysBetween(c.data.launch, d) + 1} 天` : ''}</small></h3>${list.filter((o) => o.data.d === d).map(card).join('')}</div>`).join('') || emptyBox(H.kq || H.f !== 'all' ? '没有符合的记录' : '还没有记录', H.kq || H.f !== 'all' ? '换个筛选试试' : '调完这个活动，点“给这个活动记一条”。')}</div>
     ${days.length > shown.length ? `<p style="text-align:center"><button class="btn" data-act="tmore">再显示更早的 ${days.length - shown.length} 天</button></p>` : ''}`;
 }
 
-// ============ 自动复盘 (the next version) ============
+// ============ 自动复盘: import reports (on a computer), what data there is, the effect of every change ============
+const EF_CHIPS = [['all', '全部'], ['g', '有效'], ['r', '要注意'], ['n', '再看看'], ['w', '等报表']];
+function effGroup(o) { const e = effOf(o.id); if (!e) return ''; return e.data.status === 'ready' ? e.data.tone : 'w'; }
 function pAuto() {
-  return `${topBar('auto')}<div class="card"><h2>${icon('chart', 24)}下一版做的事</h2><ol class="steps"><li><b>电脑上导入报表</b>：搜索词、投放、广告位 / 活动报告、后台批量表，新版报告格式也认</li><li><b>每日汇总上云</b>：每个活动每天的花费、销售、订单，手机上也能看走势</li><li><b>自动比较前后</b>：每条调整对比前后 ${Math.max(1, Number(settings().effectDays) || 3)} 天，结论写回记录，首页直接显示有没有效果</li><li><b>按 SOP 出建议</b>：点击多没单降价、30 次不出单暂停、没曝光加价、出单加预算、否定、加精准，推到手机首页</li><li><b>批量表对比</b>：后台改过的出价、预算、广告位、竞价策略自动补进记录</li></ol>
-  <p class="note">这一版先把同步和随手记打牢：现在就可以在电脑上拖入建广告批量文件或报表，把活动加进来（在“产品与活动”页）。</p></div>`;
+  const c = rec('cover');
+  const types = (c && c.data.types) || {};
+  const H = S.hist;
+  const f = H.ef || 'all';
+  const withEff = ops().filter((o) => effOf(o.id)).sort((a, b) => (b.data.d || '').localeCompare(a.data.d || '') || b.mtime - a.mtime);
+  const cnt = (k) => withEff.filter((o) => k === 'all' || effGroup(o) === k).length;
+  const list = withEff.filter((o) => f === 'all' || effGroup(o) === f);
+  const shown = list.slice(0, H.emore ? 2000 : 40);
+  const n = nEff();
+  const files = R.files.slice().sort((a, b) => b.at - a.at);
+  const tyRow = (ty) => { const t = types[ty]; return `<tr><td>${TY_CN[ty]}</td><td>${t ? `${t.from} 到 <b>${t.to}</b>` : '<span class="muted">还没有</span>'}</td></tr>`; };
+  return `${topBar('auto')}
+  <div class="grid"><div class="card c6"><h2>${icon('chart', 22)}导入报表<small>${S.dev === 'phone' ? '建议在电脑上做' : '拖进来或点按钮'}</small></h2>
+    <p class="row"><button class="btn green" data-act="pick">选择报表文件</button><span class="note">一次可以选好几个，也能直接拖到页面上</span></p>
+    <ol class="steps">
+      <li><b>报告</b>：广告后台下载商品推广的搜索词、投放、广告位或广告活动报告，<b>时间单位选"每日"</b>，一次拉 30～60 天。</li>
+      <li><b>后台批量表</b>：每次在后台调完下载一份拖进来，改过的出价、预算、广告位会自动记进调整记录。</li>
+      <li>同一段日期再导入会覆盖旧的，不会重复算。</li>
+      <li>原始报表只存在这台电脑上，传到云端的只有每天的汇总和效果结论，手机上也能看。</li></ol>
+    ${(S.impMsg || []).map((m) => `<div class="parsed">${esc(m)}</div>`).join('')}</div>
+  <div class="card c6"><h2>${icon('cal', 22)}已有的数据</h2>
+    <table class="tbl"><tbody>${['st', 'tg', 'pl', 'cp'].map(tyRow).join('')}<tr><td>后台批量表</td><td>${c && c.data.bulk ? `最近一份 <b>${c.data.bulk}</b>` : '<span class="muted">还没有</span>'}</td></tr></tbody></table>
+    <p class="note">${c ? `最近一次导入：${new Date(c.data.at).toLocaleString('zh-CN')}${c.data.dev ? `（${esc(c.data.dev)}）` : ''}` : '还没导入过报表'}。效果按调整前后各 ${n} 天对比，天数在"数据与规则"里改。</p></div></div>
+  <div class="card"><h2>${icon('scroll', 22)}每条调整的效果<small>前后各 ${n} 天</small></h2>
+    <div class="chips" style="margin-bottom:12px">${EF_CHIPS.map(([k, l]) => `<button class="chip${f === k ? ' on' : ''}" data-ef="${k}">${l} ${cnt(k)}</button>`).join('')}</div>
+    ${shown.map((o) => opLine(o, { camp: true })).join('') || emptyBox(withEff.length ? '没有符合的' : '还没有效果', withEff.length ? '换个筛选看看' : '导入覆盖调整前后几天的报表后，每条调整的效果会出现在这里')}
+    ${list.length > shown.length ? `<p style="text-align:center"><button class="btn" data-act="emore">再显示 ${list.length - shown.length} 条</button></p>` : ''}</div>
+  ${files.length ? `<div class="card"><h2>${icon('crate', 22)}导入记录<small>这台电脑 · ${files.length} 个文件</small><span class="sp"></span><button class="btn sm" data-act="clearrep">清空本机报表</button></h2>
+    <div style="overflow:auto"><table class="tbl"><thead><tr><th>文件</th><th>类型</th><th>日期</th><th class="hide-m">行数</th></tr></thead><tbody>${files.slice(0, H.fmore ? 500 : 12).map((x) => `<tr><td style="word-break:break-all">${esc(x.name)}</td><td>${esc(TY_CN[x.ty] || x.ty)}</td><td>${md(x.from)}～${md(x.to)}</td><td class="hide-m">${x.rows}</td></tr>`).join('')}</tbody></table></div>
+    ${files.length > 12 && !H.fmore ? '<p style="text-align:center"><button class="btn sm" data-act="fmore">显示全部</button></p>' : ''}</div>` : ''}`;
 }
 
 // ============ 产品与活动 ============
@@ -2371,6 +2884,55 @@ function pData() {
     <p class="note">备份是一个 JSON 文件；恢复时同一条记录保留较新的那版，不会重复。</p>
     <p class="row" style="margin-top:16px"><button class="btn" data-act="wipe">清空这台设备的数据</button></p>
     <p class="note">只清本机，云端不动；连着云端时会重新下载。</p></div></div>`;
+}
+
+// ============ a small trend chart made of blocks: spend as bars, orders on top, a mark under days with changes ============
+const f$ = (v) => (fin(v) ? '$' + v.toFixed(2) : '—');
+const pctOf = (a, b) => (b ? Math.round((a / b) * 1000) / 10 + '%' : '—');
+const acosOf = (x) => (x.sa ? pctOf(x.s, x.sa) : x.s ? '没出单' : '—');
+/**
+ * days: [{d, i, k, s, o, sa}]; marks: Map(day → [op]) ; sel: the picked day.
+ * Plain HTML (not SVG) so the labels stay readable on a phone.
+ */
+function trendChart(days, marks, sel) {
+  if (!days.length) return '';
+  const max = Math.max(...days.map((x) => x.s), 0.01);
+  const label = (x) => `${x.d.slice(5)}  花费 ${f$(x.s)} · 点击 ${x.k} · 订单 ${x.o}`;
+  const step = days.length > 45 ? 14 : 7;
+  const ticks = days.filter((_, i) => i % step === 0 || i === days.length - 1);
+  return `<div class="tchart"><div class="tc-plot">${days.map((x) => {
+    const m = marks.get(x.d);
+    const h = x.s > 0 ? Math.max(3, Math.round((x.s / max) * 100)) : 0;
+    return `<button class="tc-col${x.d === sel ? ' on' : ''}" data-cd="${x.d}" title="${esc(label(x))}" aria-label="${esc(label(x))}"><i>${x.o ? x.o : ''}</i><b style="height:${h}%"></b>${m ? `<em class="${(ACT[m[0].data.act] || ACT.other).c}"></em>` : ''}</button>`;
+  }).join('')}</div><div class="tc-x">${ticks.map((x) => `<span>${x.d.slice(5)}</span>`).join('')}</div>
+  <div class="tc-key"><span><b class="kb"></b>花费</span><span><b class="ko">1</b>订单数</span><span><b class="km"></b>那天有调整</span><span class="muted">点柱子看那天</span></div></div>`;
+}
+/** Last 7 days (to the data's end) against the 7 before. */
+function weekCompare(series) {
+  const n = series.length;
+  const a = sumOf(series.slice(Math.max(0, n - 7)));
+  const b = sumOf(series.slice(Math.max(0, n - 14), Math.max(0, n - 7)));
+  // how = 'up' (more is better), 'down' (less is better) or '' (neither: spend)
+  const arrow = (x, y, how) => {
+    if (!y && !x) return '';
+    if (!y) return '<small class="up">新</small>';
+    const c = Math.round(((x - y) / y) * 100);
+    if (Math.abs(c) < 3) return '<small>持平</small>';
+    const cls = !how ? '' : (how === 'down' ? c < 0 : c > 0) ? 'good' : 'bad';
+    return `<small class="${cls}">${c > 0 ? '↑' : '↓'}${Math.abs(c)}%</small>`;
+  };
+  const ac = (x) => (x.sa ? x.s / x.sa : null);
+  const acA = ac(a), acB = ac(b);
+  return { a, b, html: `<div class="kpis wk">
+    <div class="kpi"><i>花费</i><b>${f$(a.s)}</b>${arrow(a.s, b.s, '')}</div>
+    <div class="kpi"><i>销售额</i><b>${f$(a.sa)}</b>${arrow(a.sa, b.sa, 'up')}</div>
+    <div class="kpi"><i>订单</i><b>${a.o}</b>${arrow(a.o, b.o, 'up')}</div>
+    <div class="kpi"><i>ACOS</i><b>${acosOf(a)}</b>${acA != null && acB != null ? arrow(acA, acB, 'down') : ''}</div></div>` };
+}
+function dayDetail(x, list) {
+  if (!x) return '';
+  return `<div class="tc-day"><b>${x.d} ${weekOf(x.d)}</b> 花费 ${f$(x.s)} · 曝光 ${x.i} · 点击 ${x.k} · CPC ${x.k ? f$(x.s / x.k) : '—'} · 订单 ${x.o} · 销售 ${f$(x.sa)} · ACOS ${acosOf(x)}
+    ${(list || []).map((o) => `<div class="tc-op">${actTag(o.data.act)} ${esc(objText(o.data))} ${esc(chgText(o.data))}</div>`).join('')}</div>`;
 }
 
 // ============ routes: #/home  #/record?c=<campaign>  #/edit/<record>  #/history  #/camp/<campaign>  #/auto  #/camps  #/cloud  #/data ============
@@ -2541,7 +3103,7 @@ async function copyText(t) {
 }
 
 // ============ clicks (one listener for the whole page) ============
-const CLICK = '[data-sheet],[data-go],[data-act],[data-pick],[data-newcamp],[data-actk],[data-mk],[data-tk],[data-nmk],[data-plk],[data-stk],[data-rk],[data-hp],[data-hf],[data-kq],[data-del],[data-seen],[data-done],[data-pedit],[data-pdel],[data-cdel]';
+const CLICK = '[data-sheet],[data-go],[data-act],[data-pick],[data-newcamp],[data-actk],[data-mk],[data-tk],[data-nmk],[data-plk],[data-stk],[data-rk],[data-hp],[data-hf],[data-kq],[data-del],[data-seen],[data-done],[data-pedit],[data-pdel],[data-cdel],[data-span],[data-cd],[data-ef]';
 document.addEventListener('click', async (e) => {
   if (e.target.id === 'sheet') { closeSheet(false); return; }
   const t = e.target.closest(CLICK);
@@ -2564,6 +3126,9 @@ document.addEventListener('click', async (e) => {
   if (ds.hp != null) { S.hist.pid = ds.hp; S.hist.more = false; render(); return; }
   if (ds.hf) { S.hist.f = ds.hf; S.hist.tmore = false; render(); return; }
   if (ds.kq != null) { e.preventDefault(); S.hist.kq = ds.kq; S.hist.tmore = false; render(); window.scrollTo(0, 0); return; }
+  if (ds.span) { S.hist.span = Number(ds.span) || 30; render(); return; }
+  if (ds.cd) { S.hist.cday = S.hist.cday === ds.cd ? '' : ds.cd; render(); return; }
+  if (ds.ef) { S.hist.ef = ds.ef; S.hist.emore = false; render(); return; }
   // records
   if (ds.del) {
     const o = rec(ds.del);
@@ -2571,6 +3136,7 @@ document.addEventListener('click', async (e) => {
     const ok = await sheet('删除这条记录？', `<p>${actTag(o.data.act)} ${esc(objText(o.data))} ${esc(chgText(o.data))}<br><span class="note">${esc(o.data.d)} · ${esc(campName(o.data.cid))}</span></p><p class="note">删除会同步到其他设备。</p>`, '删除');
     if (!ok) return;
     await remove(o.id);
+    Effects.soon();
     toast('已删除');
     if (S.route.page === 'edit' && S.route.id === o.id) { S.form = null; location.hash = S.back || '#/history'; } else render();
     return;
@@ -2608,6 +3174,12 @@ document.addEventListener('click', async (e) => {
     case 'hmore': S.hist.more = true; $('#hList').innerHTML = histList(); break;
     case 'tmore': S.hist.tmore = true; { const c = rec(S.hist.cid); if (c) $('#tlList').innerHTML = campTl(c); } break;
     case 'cmore': S.hist.cmore = true; $('#cList').innerHTML = campTable(); break;
+    case 'emore': S.hist.emore = true; render(); break;
+    case 'fmore': S.hist.fmore = true; render(); break;
+    case 'clearrep':
+      if (!(await sheet('清空这台电脑上的报表？', '<p>导入过的报表行和批量表的对比起点会删掉。已经算好的每日汇总、调整效果和调整记录都留着，手机上照样能看。</p><p class="note">以后再导入报表，会接着算。</p>', '清空'))) return;
+      await clearReports(); await saveCover(''); S.impMsg = []; toast('已清空本机报表'); render();
+      break;
     case 'padd': productDialog(null); break;
     case 'cadd': campaignDialog(); break;
     case 'pick': $('#fileIn').value = ''; $('#fileIn').click(); break;
@@ -2628,6 +3200,7 @@ document.addEventListener('click', async (e) => {
       if (!nodes.length) { toast('复盘天数要填数字，比如 1, 2, 3, 7, 15', 'err'); return; }
       if (!(eff >= 1 && eff <= 30)) { toast('回头看效果的天数填 1 到 30', 'err'); return; }
       await save('settings', 'settings', { nodes: [...new Set(nodes)].sort((a, b) => a - b).join(', '), effectDays: eff, reasons: reasons.length ? reasons : DEFAULT_REASONS });
+      Effects.soon(100);
       toast('规则已保存，手机电脑都会用这一套', 'ok'); render();
       break;
     }
@@ -2680,6 +3253,7 @@ document.addEventListener('drop', (e) => { if (e.dataTransfer && e.dataTransfer.
   try { await DB.open(); }
   catch (e) { $('#main').innerHTML = `<div class="card"><div class="empty"><b>这个浏览器不让网页存数据</b>可能开了无痕 / 隐私模式。换成普通窗口再打开。<br><span class="note">${esc((e && e.message) || e)}</span></div></div>`; return; }
   for (const r of await DB.all('rec')) S.recs.set(r.id, r);
+  await loadReports();
   await loadCloud();
   const phone = matchMedia('(max-width: 820px)').matches || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
   S.dev = phone ? 'phone' : 'pc';
@@ -2690,6 +3264,7 @@ document.addEventListener('drop', (e) => { if (e.dataTransfer && e.dataTransfer.
   render();
   startSyncLoop();
   if (Sync.ready()) Sync.run('start');
+  Effects.soon(2500);       // changes recorded elsewhere while this page was closed
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch { /* not offered */ }
 })();
 
