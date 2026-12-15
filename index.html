@@ -1135,20 +1135,21 @@ const RV = (() => {
   const daysIn = (a, b) => (a && b ? dayNum(b) - dayNum(a) + 1 : 0);
   const md = (s) => (s ? `${+s.slice(5, 7)}-${+s.slice(8, 10)}` : '');
 
-  // ---------- report headers (Chinese and English console exports) ----------
+  // ---------- report headers (Chinese and English console exports; the console's newer report builder too: 搜索词 / 投放方案 / 总成本 / 购买量 …) ----------
   const normHeader = (h) => String(h ?? '').replace(/（/g, '(').replace(/）/g, ')').toLowerCase().replace(/\((?:#|\$|usd|eur|gbp|cad|jpy|aud|mxn|€|£|¥)\)/g, '').replace(/[\s_ ]+/g, '');
   const FIELDS = {
     date: ['日期', 'date', 'day'], startDate: ['开始日期', 'startdate'], endDate: ['结束日期', 'enddate'],
     portfolio: ['广告组合名称', 'portfolioname', 'portfolio'], campaign: ['广告活动名称', 'campaignname', 'campaign', '广告活动'],
-    adGroup: ['广告组名称', 'adgroupname', 'adgroup', '广告组'], targeting: ['投放', 'targeting', 'target', '关键词', 'keyword'],
-    matchType: ['匹配类型', 'matchtype'], term: ['客户搜索词', 'customersearchterm', 'searchterm'],
-    impr: ['展示量', 'impressions'], clicks: ['点击量', 'clicks'], spend: ['花费', 'spend', 'cost'],
+    adGroup: ['广告组名称', 'adgroupname', 'adgroup', '广告组'], targeting: ['投放', 'targeting', 'target', '关键词', 'keyword', '投放方案', 'targetvalue'],
+    matchType: ['匹配类型', 'matchtype'], term: ['客户搜索词', 'customersearchterm', 'searchterm', '搜索词'],
+    impr: ['展示量', 'impressions'], clicks: ['点击量', 'clicks'], spend: ['花费', 'spend', 'cost', '总成本', 'totalcost'],
     sales: ['7天总销售额', '7daytotalsales', '14天总销售额', '14daytotalsales', '7天内的总销售额', 'totalsales', 'sales', '销售额'],
-    orders: ['7天总订单数', '7daytotalorders', '14天总订单数', '14daytotalorders', '7天内的总订单量', 'totalorders', 'orders', 'purchases', '订单', '订单数'],
-    units: ['7天总销售量', '7daytotalunits', '14天总销售量', '14daytotalunits', 'totalunits', 'units'],
+    orders: ['7天总订单数', '7daytotalorders', '14天总订单数', '14daytotalorders', '7天内的总订单量', 'totalorders', 'orders', 'purchases', '订单', '订单数', '购买量'],
+    units: ['7天总销售量', '7daytotalunits', '14天总销售量', '14daytotalunits', 'totalunits', 'units', '已售商品数量', 'unitssold'],
     placement: ['放置', 'placement', '广告位'], isShare: ['搜索词展示量份额', 'searchtermimpressionshare'], isRank: ['搜索词展示量排名', 'searchtermimpressionrank'],
     advSku: ['广告sku', 'advertisedsku'], advAsin: ['广告asin', 'advertisedasin'], entity: ['实体层级', 'entity'], operation: ['操作', 'operation'],
-    budget: ['预算', 'budget', 'dailybudget', '每日预算'], status: ['状态', 'status', 'campaignstatus', '广告活动状态'], bid: ['竞价', 'bid', 'keywordbid', '关键词竞价'],
+    budget: ['预算', 'budget', 'dailybudget', '每日预算'], status: ['状态', 'status', 'campaignstatus', '广告活动状态'], bid: ['竞价', 'bid', 'keywordbid', '关键词竞价', '目标竞价', 'targetbid'],
+    tstate: ['投放状态', 'targetstatus', 'targetingstatus'],
     topShare: ['搜索结果顶部展示量份额', 'topofsearchimpressionshare', 'topofsearchis'],
   };
   const FUZZY = [
@@ -1159,7 +1160,8 @@ const RV = (() => {
     ['campaign', (h) => (h.includes('广告活动名称') || h.includes('campaignname')) && !h.includes('仅供参考') && !h.includes('informational')],
     ['adGroup', (h) => (h.includes('广告组名称') || h.includes('adgroupname')) && !h.includes('仅供参考') && !h.includes('informational')],
     ['advAsin', (h) => h.includes('广告asin') || h.includes('advertisedasin')],
-    ['advSku', (h) => (h.includes('广告sku') || h.includes('advertisedsku')) && !/销售|sales|units/.test(h)],
+    ['advSku', (h) => (h.includes('广告sku') || h.includes('advertisedsku') || h.includes('推广的商品sku') || h.includes('advertisedproductsku')) && !/销售|sales|units/.test(h)],
+    ['matchType', (h) => h.includes('匹配类型') || h.includes('matchtype')],
     ['sales', (h) => h.includes('总销售额') || /^\d+day(total)?sales$/.test(h)],
     ['orders', (h) => h.includes('总订单') || h.includes('订单量') || /^\d+day(total)?orders$/.test(h)],
     ['units', (h) => h.includes('总销售量') || /^\d+day(total)?units$/.test(h)],
@@ -1167,7 +1169,7 @@ const RV = (() => {
     ['impr', (h) => h.includes('展示量') && !h.includes('份额') && !h.includes('排名')],
     ['clicks', (h) => h.includes('点击量')],
     ['placement', (h) => h.includes('放置') || h.startsWith('placement')],
-    ['budget', (h) => h.includes('预算') && !h.includes('使用')],
+    ['budget', (h) => h.includes('预算') && !h.includes('使用') && !h.includes('货币')],
   ];
   const EXACT = new Set(Object.values(FIELDS).flat());
   function mapHeaders(headers) {
@@ -1186,6 +1188,8 @@ const RV = (() => {
     if (has('term') && (has('isShare') || has('isRank'))) return 'sis';
     if (has('term') && has('campaign')) return 'st';
     if (has('placement') && has('campaign')) return 'pl';
+    // a targeting report from the newer builder also names the advertised product: its match type column says what it is
+    if (has('targeting') && has('matchType') && has('campaign') && has('clicks')) return 'tg';
     if ((has('advAsin') || has('advSku')) && has('campaign')) return 'ap';
     if (has('targeting') && has('campaign') && has('clicks')) return 'tg';
     if (has('campaign') && has('clicks') && !has('adGroup')) return 'cp';
@@ -1269,9 +1273,13 @@ const RV = (() => {
       if (!('date' in M)) { const e = parseDate(g(r, 'endDate')); if (e && e !== d) o.d2 = e; }
       if (det.type === 'st' || det.type === 'tg' || det.type === 'sis' || det.type === 'ap') o.g = str(g(r, 'adGroup'));
       if (det.type === 'st' || det.type === 'tg' || det.type === 'sis') { o.t = normTerm(g(r, 'targeting')); o.m = normMatch(g(r, 'matchType')); }
-      if (det.type === 'st' || det.type === 'sis') o.q = normTerm(g(r, 'term'));
+      // the newer report builder lumps small search terms into "(Other)": clicks and spend still count for the keyword, not as a search term
+      if (det.type === 'st' || det.type === 'sis') { o.q = normTerm(g(r, 'term')); if (/^\((other|其他)\)$/.test(o.q)) o.q = ''; }
       if (det.type === 'sis') { o.is = num(g(r, 'isShare')); o.ir = num(g(r, 'isRank')); }
       if (det.type === 'tg') { const b = num(g(r, 'bid')); if (b != null) o.b = b; const ts = num(g(r, 'topShare')); if (ts != null) o.ts = ts; }
+      // the newer builder writes each keyword's bid and on/off beside its search terms
+      if (det.type === 'st') { const b = num(g(r, 'bid')); if (b != null) o.b = b; }
+      if (det.type === 'st' || det.type === 'tg') { const v = lc(g(r, 'tstate')); if (/pause|暂停/.test(v)) o.on = 'paused'; else if (/archiv|归档|存档/.test(v)) o.on = 'archived'; else if (/enabl|启用/.test(v)) o.on = 'enabled'; }
       if (det.type === 'pl') o.pl = normPlacement(g(r, 'placement'));
       if (det.type === 'cp') { const b = num(g(r, 'budget')); if (b != null) o.b = b; const st = str(g(r, 'status')); if (st) o.st = st; }
       if (det.type === 'ap') { o.sku = str(g(r, 'advSku')); o.asin = str(g(r, 'advAsin')).toUpperCase(); }
@@ -2814,8 +2822,17 @@ async function campaignSugg(cid, R, pool) {
   }
   // keywords in the bulk file with no row at all: no impressions, no clicks
   for (const [k, s] of st.T) if (s.inStruct && s.state === 'enabled' && !T.has(k)) slot(s.t, s.m);
+  // the newer report builder writes each keyword's bid and on/off on its rows: the latest day's, for keywords no bulk file describes
+  const repT = new Map();
+  for (const r of rowsT) {
+    if (!r.t || (r.b == null && !r.on)) continue;
+    const k = tkOf(r.t, r.m || '');
+    const o = repT.get(k);
+    if (!o || r.d >= o.d) repT.set(k, { d: r.d, b: fin(r.b) ? r.b : o && o.b, on: r.on || (o && o.on) || '' });
+  }
   for (const [k, x] of T) {
-    const s = st.T.get(k) || { bid: null, state: 'enabled', inStruct: false };
+    const s0 = st.T.get(k), rp = repT.get(k);
+    const s = s0 && s0.inStruct ? s0 : { ...(s0 || { bid: null, state: 'enabled', inStruct: false }), ...(rp ? { bid: s0 && fin(s0.bid) ? s0.bid : fin(rp.b) ? rp.b : null, state: rp.on || (s0 && s0.state) || 'enabled' } : {}) };
     if (s.state && s.state !== 'enabled') continue;
     const lvl = x.m === 'auto' ? 'target' : 'keyword';
     const base = { lvl, cid, t: x.t, m: x.m, label: tLabel(x.t, x.m), from: fin(s.bid) ? s.bid : null };
