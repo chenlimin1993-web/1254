@@ -312,14 +312,79 @@ const BK = (() => {
     ['match', '匹配类型', 'Match Type'], ['strategy', '竞价方案', 'Bidding Strategy'], ['placement', '广告位', 'Placement'], ['pct', '百分比', 'Percentage'],
     ['expr', '拓展商品投放编号', 'Product Targeting Expression'], ['audience', '受众编号', 'Audience ID'], ['cohortPct', '购物者群体占比', 'Shopper Cohort Percentage'],
     ['cohortType', '购物者群体类型', 'Shopper Cohort Type'], ['site', '站点', 'Site'],
+    // added to the console's template in late 2026; nothing in them is needed to create a campaign
+    ['offAmazon', '亚马逊站外广告投放', null], ['videoAsset', 'Video Asset ID', 'Video Asset ID'], ['videoHeadline', 'Video Headline', 'Video Headline'],
+    ['videoDesc', 'Video Description', 'Video Description'], ['videoText', 'Video Optimized Text', 'Video Optimized Text'],
   ];
   const bn = (h) => str(h).toLowerCase().replace(/[\s()（）\-_:：]/g, '');
   const HEAD = new Map();
-  for (const [k, cn, en] of COLS) { HEAD.set(bn(cn), k); HEAD.set(bn(en), k); }
+  for (const [k, cn, en] of COLS) { HEAD.set(bn(cn), k); if (en) HEAD.set(bn(en), k); }
+  /**
+   * The console's upload template (广告 → 批量操作 → 下载模板, AdvertisingBulksheetTemplate-seller.xlsx, Dec 2026):
+   * six sheets in this order, header row only. Campaigns go on 商品推广活动; the other five stay as the bare headers, as in the template.
+   */
+  const BOOK = [
+    ['广告组合', ['产品', '实体层级', '操作', '广告组合编号', '广告组合名称', '预算金额', '预算的货币代码', '预算方案', '预算开始日期', '预算结束日期']],
+    ['商品推广活动', COLS.map((c) => c[1])],
+    ['展示型推广活动', ['产品', '实体层级', '操作', '广告活动编号', '广告组合编号', '广告组编号', '广告编号', '投放 ID', '广告活动名称', '广告组名称', '开始日期', '结束日期', '状态', '方案', '预算类型', '预算', 'SKU', '广告组默认竞价', '竞价', '竞价优化', '成本类型', '投放表达式']],
+    ['品牌推广活动', ['产品', '实体层级', '操作', '广告活动编号', '广告活动草稿编号', '广告组合编号', '广告组编号', '关键词编号', '商品投放 ID', '广告活动名称', '开始日期', '结束日期', '状态', '预算类型', '预算', '竞价优化', '自定义竞价调整百分比', '竞价', '关键词文本', '匹配类型', '拓展商品投放编号', '广告格式', '落地页 URL', '落地页 ASIN', '品牌实体编号', '品牌名称', '品牌徽标素材编号', '自定义图片素材编号', '创意素材标题', '创意素材 ASIN', '视频媒体编号', '创意素材类型']],
+    ['品牌推广多个广告组广告活动', ['产品', '实体层级', '操作', '广告活动编号', '广告组合编号', '广告组编号', '广告编号', '关键词编号', '商品投放 ID', '广告活动名称', '广告组名称', '广告名称', '开始日期', '结束日期', '状态', '品牌实体编号', '预算类型', '预算', '竞价优化', '商品位置', '竞价', '广告位', '百分比', '受众编号', '购物者群体占比', '购物者群体类型', '关键词文本', '匹配类型', '母语关键词', '母语区域', '拓展商品投放编号', '落地页 URL', '落地页 ASIN', '落地页类型', '品牌名称', '同意翻译', '品牌徽标素材编号', '品牌徽标裁剪', '自定义图片', '创意素材标题', '创意素材 ASIN', '视频素材编号', '子页面', '商品排除项', '广告标题', '站点']],
+    ['RAS Campaigns', ['产品', '实体层级', '操作', '广告活动编号', '广告组编号', '目标编号', '产品广告编号', '广告组合编号', '零售商编号', '零售商报价编号', '名称', '状态', '开始日期', '结束日期', '投放类型', '定向类型', '目标级别', '预算', '预算类型', '广告组默认竞价', '否定', '竞价', '货币代码', '关键词文本', '关键词匹配类型', '自动匹配类型', '竞价方案', '竞价调整百分比', '竞价调整广告位']],
+  ];
+  const DEFAULT_LAYOUT = { builtin: true, sp: 1, lang: 'zh', sheets: BOOK.map(([name, headers]) => ({ name, headers })) };
+  /**
+   * What goes in the cells. English is Amazon's base wording. A Chinese file takes the console's Chinese wording, as a
+   * downloaded bulk file shows it: the Chinese below was checked against a real download (商品推广活动 sheet, Dec 2026),
+   * 创建 comes from Amazon's language guide for the Operation field (always empty in downloads); ZH_SURE lists what is
+   * confirmed. The rest follows the same naming and gives way to the wording of an imported download.
+   */
+  const WORDS = {
+    en: {
+      product: { sp: 'Sponsored Products' }, op: { create: 'Create' },
+      entity: { Campaign: 'Campaign', 'Bidding Adjustment': 'Bidding Adjustment', 'Ad Group': 'Ad Group', 'Product Ad': 'Product Ad', Keyword: 'Keyword', 'Negative Keyword': 'Negative Keyword', 'Campaign Negative Keyword': 'Campaign Negative Keyword', 'Product Targeting': 'Product Targeting', 'Negative Product Targeting': 'Negative Product Targeting' },
+      state: { enabled: 'enabled', paused: 'paused' }, targeting: { manual: 'Manual', auto: 'Auto' },
+      match: { broad: 'broad', phrase: 'phrase', exact: 'exact', negativeExact: 'negativeExact', negativePhrase: 'negativePhrase' },
+      strategy: STRATEGY, placement: PLACE,
+    },
+    zh: {
+      product: { sp: '商品推广' }, op: { create: '创建' },
+      entity: { Campaign: '广告活动', 'Bidding Adjustment': '竞价调整', 'Ad Group': '广告组', 'Product Ad': '商品广告', Keyword: '关键词', 'Negative Keyword': '否定关键词', 'Campaign Negative Keyword': '广告活动否定关键词', 'Product Targeting': '商品定向', 'Negative Product Targeting': '否定商品定向' },
+      state: { enabled: '已启用', paused: '已暂停' }, targeting: { manual: '手动', auto: '自动' },
+      match: { broad: '广泛', phrase: '词组', exact: '精准', negativeExact: '否定精准', negativePhrase: '否定词组' },
+      strategy: STRATEGY_CN, placement: { top: '广告位：搜索结果首页首位', rest: '广告位：搜索结果的其余位置', product: '广告位：商品页面' },
+    },
+  };
+  const ZH_SURE = new Set(['op|create', 'product|sp', 'entity|Campaign', 'entity|Bidding Adjustment', 'entity|Ad Group', 'entity|Product Ad', 'entity|Keyword', 'entity|Product Targeting',
+    'state|enabled', 'targeting|manual', 'targeting|auto', 'match|broad', 'match|phrase', 'strategy|down', 'strategy|updown', 'placement|top', 'placement|rest', 'placement|product']);
+  const KIND_CN = { product: '产品', entity: '实体层级', op: '操作', state: '状态', targeting: '投放类型', match: '匹配类型', strategy: '竞价方案', placement: '广告位' };
   for (const [n, k] of [['竞价策略', 'strategy'], ['biddingstrategy', 'strategy'], ['商品投放id', 'ptId'], ['producttargetingid', 'ptId'], ['asin', 'asin'], ['maxbid', 'bid'], ['campaigndailybudget', 'budget'], ['campaignstate', 'state']]) if (!HEAD.has(n)) HEAD.set(n, k);
-  const ENTITY = { campaign: 'Campaign', adgroup: 'Ad Group', productad: 'Product Ad', keyword: 'Keyword', negativekeyword: 'Negative Keyword', campaignnegativekeyword: 'Campaign Negative Keyword', producttargeting: 'Product Targeting', negativeproducttargeting: 'Negative Product Targeting', biddingadjustment: 'Bidding Adjustment', 广告活动: 'Campaign', 广告组: 'Ad Group', 商品广告: 'Product Ad', 广告: 'Product Ad', 关键词: 'Keyword', 否定关键词: 'Negative Keyword', 广告活动否定关键词: 'Campaign Negative Keyword', 商品投放: 'Product Targeting', 否定商品投放: 'Negative Product Targeting', 竞价调整: 'Bidding Adjustment' };
+  const ENTITY = { campaign: 'Campaign', adgroup: 'Ad Group', productad: 'Product Ad', keyword: 'Keyword', negativekeyword: 'Negative Keyword', campaignnegativekeyword: 'Campaign Negative Keyword', producttargeting: 'Product Targeting', negativeproducttargeting: 'Negative Product Targeting', campaignnegativeproducttargeting: 'Campaign Negative Product Targeting', biddingadjustment: 'Bidding Adjustment', video: 'Video', 广告活动: 'Campaign', 广告组: 'Ad Group', 商品广告: 'Product Ad', 广告: 'Product Ad', 关键词: 'Keyword', 否定关键词: 'Negative Keyword', 广告活动否定关键词: 'Campaign Negative Keyword', 商品投放: 'Product Targeting', 否定商品投放: 'Negative Product Targeting', 广告活动否定商品投放: 'Campaign Negative Product Targeting', 商品定向: 'Product Targeting', 否定商品定向: 'Negative Product Targeting', 广告活动否定商品定向: 'Campaign Negative Product Targeting', 竞价调整: 'Bidding Adjustment', 视频: 'Video' };
   const normEntity = (v) => ENTITY[bn(v)] || str(v);
   const normMatch = (v) => { const s = bn(v); return { broad: 'broad', phrase: 'phrase', exact: 'exact', 广泛: 'broad', 词组: 'phrase', 短语: 'phrase', 精准: 'exact', negativeexact: 'negativeExact', negativephrase: 'negativePhrase', 否定精准: 'negativeExact', 否定词组: 'negativePhrase', 否定短语: 'negativePhrase' }[s] || s; };
+  /** A match type in whatever wording a file uses (广泛匹配, Negative exact …) → broad / phrase / exact / negativeExact / negativePhrase. */
+  const matchKey = (v) => {
+    const m = normMatch(v);
+    if (/^(broad|phrase|exact|negativeExact|negativePhrase)$/.test(m)) return m;
+    const s = bn(v), neg = /否定|negative/.test(s);
+    const k = /广泛|宽泛|broad/.test(s) ? 'broad' : /词组|短语|phrase/.test(s) ? 'phrase' : /精准|精确|exact/.test(s) ? 'exact' : '';
+    return k ? (neg ? 'negative' + k[0].toUpperCase() + k.slice(1) : k) : m;
+  };
+  const stateKey = (v) => { const s = bn(v); return /enabled|启用|开启|有效/.test(s) ? 'enabled' : /paused|暂停/.test(s) ? 'paused' : /archived|存档|归档|终止/.test(s) ? 'archived' : s; };
+  /** The row's entity: by its wording when we know it, otherwise by which columns the row fills (a download always fills the ids). */
+  function entityOf(o) {
+    const a = ENTITY[bn(o.entity)];
+    if (a) return a;
+    const has = (k) => o[k] != null && o[k] !== '';
+    const neg = /否定|negative/i.test(str(o.entity)) || /^negative/.test(matchKey(o.match));
+    if (has('videoAsset')) return 'Video';
+    if (has('placement')) return 'Bidding Adjustment';
+    if (has('kw')) return !has('adGroupId') ? 'Campaign Negative Keyword' : neg ? 'Negative Keyword' : 'Keyword';
+    if (has('expr') || has('exprInfo') || has('ptId')) return !has('adGroupId') ? 'Campaign Negative Product Targeting' : neg ? 'Negative Product Targeting' : 'Product Targeting';
+    if (has('adId') || has('sku') || has('asin')) return 'Product Ad';
+    if (has('adGroupId')) return 'Ad Group';
+    if (has('campaignId') && (has('budget') || has('targeting') || has('strategy'))) return 'Campaign';
+    return str(o.entity);
+  }
 
   // ---------- default rules (the SOP) ----------
   const DEFAULT_RULES = {
@@ -628,24 +693,39 @@ const BK = (() => {
     const { s, h } = pick;
     const rows = [];
     const vals = {};
-    const note = (k, canon, raw) => { if (!raw) return; vals[k] = vals[k] || {}; if (!vals[k][canon]) vals[k][canon] = raw; };
+    const note = (k, canon, raw) => { if (!raw || !canon) return; vals[k] = vals[k] || {}; if (!vals[k][canon]) vals[k][canon] = raw; };
+    let ops = 0;
     for (const r of s.aoa.slice(h.i + 1)) {
       if (!r || !r.some((v) => v != null && v !== '')) continue;
       const o = {};
       h.keys.forEach((k, i) => { if (k && r[i] != null && r[i] !== '') o[k] = r[i]; });
       if (!o.entity) continue;
-      const ent = normEntity(o.entity);
+      const ent = entityOf(o);
+      if (o.op != null && str(o.op)) ops++;
       note('entity', ent, str(o.entity));
-      if (o.match) note('match', normMatch(o.match), str(o.match));
+      if (o.product) note('product', 'sp', str(o.product));
+      if (o.match) note('match', matchKey(o.match), str(o.match));
       if (o.targeting) note('targeting', bn(o.targeting) === 'auto' || /自动/.test(o.targeting) ? 'auto' : 'manual', str(o.targeting));
-      if (o.strategy) { const sv = bn(o.strategy); note('strategy', /downonly|仅降低/.test(sv) ? 'down' : /upanddown|提高和降低/.test(sv) ? 'updown' : 'fixed', str(o.strategy)); }
-      if (o.placement) { const pv = bn(o.placement); note('placement', /top|顶部/.test(pv) ? 'top' : /product|商品页/.test(pv) ? 'product' : 'rest', str(o.placement)); }
-      if (o.state) note('state', bn(o.state), str(o.state));
+      if (o.strategy) { const sv = bn(o.strategy); note('strategy', /downonly|仅降低|只降低/.test(sv) ? 'down' : /upanddown|提高和降低/.test(sv) ? 'updown' : /fixed|固定/.test(sv) ? 'fixed' : '', str(o.strategy)); }
+      if (o.placement) { const pv = bn(o.placement); note('placement', /business|企业|站外|offamazon/.test(pv) ? '' : /top|顶部|首页首位/.test(pv) ? 'top' : /product|商品页/.test(pv) ? 'product' : /rest|其余/.test(pv) ? 'rest' : '', str(o.placement)); }
+      if (o.state) note('state', stateKey(o.state), str(o.state));
       o.ent = ent;
       rows.push(o);
     }
+    // every sheet's name and header row: an empty template teaches the whole workbook, sheet by sheet
+    const book = sheets.map((x) => {
+      const aoa = x.aoa || [];
+      const bh = bulkHeader(aoa);
+      const hi = bh ? bh.i : aoa.findIndex((r) => r && r.some((v) => v != null && v !== ''));
+      const headers = hi >= 0 ? (aoa[hi] || []).map((v) => (v == null ? '' : String(v))) : [];
+      while (headers.length && !headers[headers.length - 1]) headers.pop();
+      const data = hi >= 0 ? aoa.slice(hi + 1).filter((r) => r && r.some((v) => v != null && v !== '')).length : 0;
+      return { name: x.name, headers, bulk: !!bh, data };
+    });
+    const lang = /[一-鿿]/.test(h.headers.join('')) ? 'zh' : 'en';
+    const template = rows.length === 0 && book.every((b) => b.data === 0);
     const hasConfig = sheets.some((x) => /^config$/i.test(x.name));
-    return { ok: true, sheetName: s.name, headers: h.headers, keys: h.keys, rows, vals, hasConfig, empty: rows.length === 0 };
+    return { ok: true, sheetName: s.name, headers: h.headers, keys: h.keys, rows, vals, hasConfig, empty: rows.length === 0, book, sp: sheets.indexOf(s), lang, ops, template, download: rows.length > 0 && ops === 0 };
   }
   /** Keywords that already run for this product: ad groups advertising its SKUs, or campaigns whose name carries its name / patterns. */
   function existingFor(bulk, product) {
@@ -673,8 +753,15 @@ const BK = (() => {
     for (const [, name] of campName) names.add(name);
     return { keywords: [...kws], campaignNames: [...names], keywordRows: n, viaSku: agOf.size > 0 };
   }
-  const learnTemplate = (bulk) => ({ sheetName: bulk.sheetName, headers: bulk.headers, keys: bulk.keys, vals: bulk.vals || {} });
+  /** The wording of a downloaded bulk file (its operation column is empty): copied into the cells of the files we make. */
+  const learnTemplate = (bulk) => ({ sheetName: bulk.sheetName, headers: bulk.headers, keys: bulk.keys, vals: bulk.vals || {}, lang: bulk.lang || (/[一-鿿]/.test((bulk.headers || []).join('')) ? 'zh' : 'en') });
+  /** An empty template from the console: its sheets, in order, with their header rows. */
+  const learnLayout = (bulk) => {
+    const sheets = bulk.book.filter((b) => b.headers.length).map((b) => ({ name: b.name, headers: b.headers }));
+    return { sp: Math.max(0, sheets.findIndex((x) => x.name === bulk.sheetName)), sheets, lang: bulk.lang };
+  };
   const DEFAULT_TEMPLATE = { sheetName: '商品推广活动', headers: COLS.map((c) => c[1]), keys: COLS.map((c) => c[0]), vals: {}, builtin: 'cn' };
+  const headKeys = (headers) => headers.map((x) => { const n = bn(x); return /仅供参考|informationalonly|readonly/.test(n) ? null : HEAD.get(n) || null; });
 
   // ---------- build campaigns from rules ----------
   const KW_OK = /^[a-z0-9 .'&+\-/]+$/;
@@ -824,32 +911,116 @@ const BK = (() => {
     };
   }
 
-  // ---------- bulksheet rows ----------
-  function bulkAoa(plan, tpl) {
-    const T = tpl && tpl.headers && tpl.headers.length ? tpl : DEFAULT_TEMPLATE;
-    const V = (kind, canon, def) => (T.vals && T.vals[kind] && T.vals[kind][canon]) || def;
+  // ---------- the bulk upload workbook ----------
+  /** A layout's language: the built-in template is Chinese; an imported one says so in its headers. */
+  const layoutLang = (ly) => (ly && ly.lang) || (ly && ly.sheets && /[\u4e00-\u9fff]/.test(((ly.sheets[ly.sp | 0] || ly.sheets[0]).headers || []).join('')) ? 'zh' : 'en');
+  const NEED = ['product', 'entity', 'op', 'campaignId', 'adGroupId', 'campaignName', 'adGroupName', 'start', 'targeting', 'state', 'budget', 'sku', 'defBid', 'bid', 'kw', 'match', 'strategy', 'expr'];
+  /**
+   * The whole workbook, sheet by sheet, laid out like the console's template (or the one imported in its place).
+   * fmt: { layout, vocab (learnTemplate of a download), mode: 'auto' (the download's wording when there is one, else English) | 'en' | 'zh' }.
+   */
+  function bulkBook(plan, fmt) {
+    const f = fmt || {};
+    const layout = f.layout && f.layout.sheets && f.layout.sheets.length ? f.layout : DEFAULT_LAYOUT;
+    const vocab = f.vocab && f.vocab.vals ? f.vocab : null;
+    const mode = f.mode === 'en' || f.mode === 'zh' ? f.mode : 'auto';
+    const lang = mode === 'auto' ? (vocab ? (vocab.lang === 'zh' ? 'zh' : 'en') : layoutLang(layout)) : mode;
+    const learned = mode === 'auto' && !!vocab;
+    const W = WORDS[lang];
+    const used = new Map();
+    const w = (kind, canon) => {
+      const lv = learned && vocab.vals[kind] && vocab.vals[kind][canon];
+      const v = lv || (W[kind] && W[kind][canon]) || canon;
+      if (!used.has(kind + '|' + canon)) used.set(kind + '|' + canon, { kind, canon, v, src: lv ? 'file' : lang === 'en' || ZH_SURE.has(kind + '|' + canon) ? 'sure' : 'guess' });
+      return v;
+    };
+    const spi = Math.min(Math.max(0, layout.sp | 0), layout.sheets.length - 1);
+    const sp = layout.sheets[spi];
+    const keys = headKeys(sp.headers);
+    const missing = NEED.filter((k) => !keys.includes(k));
     const ymd8 = plan.date.replace(/-/g, '');
-    const keys = T.keys;
-    const rows = [T.headers.slice()];
+    const rows = [sp.headers.slice()];
     const put = (o) => rows.push(keys.map((k) => (k && o[k] != null ? o[k] : '')));
-    const base = { product: 'Sponsored Products', op: 'Create' };
-    const E = (e) => V('entity', e, e);
-    const st = (s) => V('state', s, s);
+    const base = () => ({ product: w('product', 'sp'), op: w('op', 'create') });
+    const E = (e) => w('entity', e);
+    const st = (s) => w('state', s);
     for (const c of plan.campaigns) {
-      put({ ...base, entity: E('Campaign'), campaignId: c.id, campaignName: c.name, start: ymd8, targeting: V('targeting', c.kind, c.kind === 'auto' ? 'Auto' : 'Manual'), state: st('enabled'), budget: c.budget, strategy: V('strategy', c.strategy, STRATEGY[c.strategy]) });
-      for (const p of ['top', 'rest', 'product']) if (num(c.place[p]) > 0) put({ ...base, entity: E('Bidding Adjustment'), campaignId: c.id, placement: V('placement', p, PLACE[p]), pct: num(c.place[p]) });
+      put({ ...base(), entity: E('Campaign'), campaignId: c.id, campaignName: c.name, start: ymd8, targeting: w('targeting', c.kind === 'auto' ? 'auto' : 'manual'), state: st('enabled'), budget: c.budget, strategy: w('strategy', c.strategy) });
+      for (const p of ['top', 'rest', 'product']) if (num(c.place[p]) > 0) put({ ...base(), entity: E('Bidding Adjustment'), campaignId: c.id, placement: w('placement', p), pct: num(c.place[p]) });
       for (const ag of c.adGroups) {
-        put({ ...base, entity: E('Ad Group'), campaignId: c.id, adGroupId: ag.id, adGroupName: ag.name, state: st('enabled'), defBid: ag.defBid });
-        for (const s of ag.skus) put({ ...base, entity: E('Product Ad'), campaignId: c.id, adGroupId: ag.id, state: st('enabled'), sku: s });
-        for (const k of ag.keywords) put({ ...base, entity: E('Keyword'), campaignId: c.id, adGroupId: ag.id, state: st('enabled'), bid: k.bid, kw: k.text, match: V('match', k.match, k.match) });
-        for (const t of ag.targets) put({ ...base, entity: E('Product Targeting'), campaignId: c.id, adGroupId: ag.id, state: st(t.state), bid: t.bid, expr: t.expr });
+        put({ ...base(), entity: E('Ad Group'), campaignId: c.id, adGroupId: ag.id, adGroupName: ag.name, state: st('enabled'), defBid: ag.defBid });
+        for (const s of ag.skus) put({ ...base(), entity: E('Product Ad'), campaignId: c.id, adGroupId: ag.id, state: st('enabled'), sku: s });
+        for (const k of ag.keywords) put({ ...base(), entity: E('Keyword'), campaignId: c.id, adGroupId: ag.id, state: st('enabled'), bid: k.bid, kw: k.text, match: w('match', k.match) });
+        for (const t of ag.targets) put({ ...base(), entity: E('Product Targeting'), campaignId: c.id, adGroupId: ag.id, state: st(t.state), bid: t.bid, expr: t.expr });
       }
-      for (const n of c.negatives) {
-        const m = n.type === 'exact' ? 'negativeExact' : 'negativePhrase';
-        put({ ...base, entity: E('Campaign Negative Keyword'), campaignId: c.id, state: st('enabled'), kw: n.text, match: V('match', m, m) });
-      }
+      for (const n of c.negatives) put({ ...base(), entity: E('Campaign Negative Keyword'), campaignId: c.id, state: st('enabled'), kw: n.text, match: w('match', n.type === 'exact' ? 'negativeExact' : 'negativePhrase') });
     }
-    return { sheetName: T.sheetName || '商品推广活动', rows };
+    const sheets = layout.sheets.map((x, i) => ({ name: x.name, rows: i === spi ? rows : [x.headers.slice()] }));
+    const words = [...used.values()].map((x) => ({ ...x, label: KIND_CN[x.kind] || x.kind }));
+    return { sheets, sp: spi, lang, learned, builtin: !!layout.builtin, missing, words, guessed: words.filter((x) => x.src === 'guess') };
+  }
+  /** Just the campaigns sheet (header + rows), in the built-in layout unless a learned one is given. */
+  function bulkAoa(plan, tpl, fmt) {
+    const b = bulkBook(plan, fmt || (tpl && tpl.vals ? { vocab: tpl } : {}));
+    return { sheetName: b.sheets[b.sp].name, rows: b.sheets[b.sp].rows };
+  }
+  /** What the cells will say, without building anything: for the 导入 and 导出 pages. */
+  function wordsPreview(fmt) {
+    const plan = { date: '2026-01-01', campaigns: [{ id: 'x', name: 'x', kind: 'manual', budget: 1, strategy: 'down', place: { top: 0, rest: 0, product: 0 }, adGroups: [{ id: 'g', name: 'g', defBid: 1, skus: ['s'], keywords: ['broad', 'phrase', 'exact'].map((m) => ({ text: 'k', match: m, bid: 1 })), targets: [] }], negatives: [{ text: 'n', type: 'exact' }, { text: 'n', type: 'phrase' }] }, { id: 'y', name: 'y', kind: 'auto', budget: 1, strategy: 'down', place: { top: 0, rest: 0, product: 0 }, adGroups: [{ id: 'g', name: 'g', defBid: 1, skus: ['s'], keywords: [], targets: [{ expr: 'close-match', state: 'paused', bid: 1 }] }], negatives: [] }] };
+    return bulkBook(plan, fmt);
+  }
+
+  // ---------- an .xlsx written part by part, like the console's own template ----------
+  const XNS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const PNS = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  const xesc = (s) => String(s).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const colName = (i) => { let s = ''; for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
+  /**
+   * sheets: [{ name, rows }] → the bytes of an .xlsx. Same parts as the template the console hands out: shared strings,
+   * Calibri 11, every sheet frozen at D2 (product, entity and operation stay in view), no widths, no colours.
+   * X is SheetJS (its zip writer); opts.active = the sheet that opens first.
+   */
+  function writeBook(sheets, X, opts) {
+    const o = opts || {};
+    const active = Math.min(Math.max(0, o.active | 0), sheets.length - 1);
+    const sst = new Map(), list = [];
+    let refs = 0;
+    const si = (s) => { refs++; let i = sst.get(s); if (i === undefined) { i = list.length; sst.set(s, i); list.push(s); } return i; };
+    const xmlSheets = sheets.map((sh, n) => {
+      const out = [];
+      let width = 1;
+      sh.rows.forEach((r, ri) => {
+        if (!r) return;
+        const cells = [];
+        for (let ci = 0; ci < r.length; ci++) {
+          const v = r[ci];
+          if (v == null || v === '') continue;
+          const ref = colName(ci) + (ri + 1);
+          if (typeof v === 'number') { if (Number.isFinite(v)) cells.push(`<c r="${ref}" s="0"><v>${v}</v></c>`); }
+          else cells.push(`<c r="${ref}" t="s" s="0"><v>${si(String(v))}</v></c>`);
+          if (ci + 1 > width) width = ci + 1;
+        }
+        out.push(`<row r="${ri + 1}">${cells.join('')}</row>`);
+      });
+      const last = Math.max(1, sh.rows.length);
+      return `<?xml version="1.0" encoding="UTF-8"?>\n<worksheet xmlns="${XNS}"><dimension ref="A1:${colName(width - 1)}${last}"/><sheetViews><sheetView workbookViewId="0"${n === active ? ' tabSelected="true"' : ''} rightToLeft="false"><pane xSplit="3" ySplit="1" topLeftCell="D2" activePane="bottomRight" state="frozen"/><selection pane="bottomRight"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><sheetData>${out.join('')}</sheetData><pageMargins bottom="0.75" footer="0.3" header="0.3" left="0.7" right="0.7" top="0.75"/></worksheet>`;
+    });
+    const parts = [];
+    const add = (p, s) => parts.push([p, s]);
+    add('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`);
+    add('_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="${PNS}"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`);
+    add('docProps/app.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>${xesc(o.app || 'SP 建广告工作台')}</Application></Properties>`);
+    add('docProps/core.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dcterms:created xsi:type="dcterms:W3CDTF">${new Date(o.at || Date.now()).toISOString().replace(/\.\d+Z$/, 'Z')}</dcterms:created><dc:creator>${xesc(o.app || 'SP 建广告工作台')}</dc:creator></cp:coreProperties>`);
+    add('xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="${XNS}" xmlns:r="${RNS}"><workbookPr date1904="false"/><bookViews><workbookView activeTab="${active}"/></bookViews><sheets>${sheets.map((s, i) => `<sheet name="${xesc(String(s.name).replace(/[[\]:*?/\\]/g, ' ').slice(0, 31))}" sheetId="${i + 1}" r:id="rId${i + 3}"/>`).join('')}</sheets></workbook>`);
+    add('xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="${PNS}"><Relationship Id="rId1" Type="${RNS}/sharedStrings" Target="sharedStrings.xml"/><Relationship Id="rId2" Type="${RNS}/styles" Target="styles.xml"/>${sheets.map((_, i) => `<Relationship Id="rId${i + 3}" Type="${RNS}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}</Relationships>`);
+    add('xl/sharedStrings.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<sst xmlns="${XNS}" count="${refs}" uniqueCount="${list.length}">${list.map((s) => `<si><t${/^\s|\s$|\n/.test(s) ? ' xml:space="preserve"' : ''}>${xesc(s)}</t></si>`).join('')}</sst>`);
+    add('xl/styles.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<styleSheet xmlns="${XNS}"><numFmts count="0"/><fonts count="1"><font><sz val="11"/><color indexed="8"/><name val="Calibri"/><family val="2"/><scheme val="minor"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="darkGray"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`);
+    xmlSheets.forEach((x, i) => add(`xl/worksheets/sheet${i + 1}.xml`, x));
+    const enc = new TextEncoder();
+    const zip = X.CFB.utils.cfb_new();
+    for (const [p, s] of parts) X.CFB.utils.cfb_add(zip, p, enc.encode(s));
+    return X.CFB.write(zip, { fileType: 'zip', type: 'array', compression: true });
   }
 
   // ---------- the explanation file ----------
@@ -870,6 +1041,10 @@ const BK = (() => {
       ['自动广告', [R.auto.all.on ? `四组全开 ${splitList(R.auto.all.bids).length} 个（出价 ${R.auto.all.bids}）` : '', R.auto.close.on ? `紧密+宽泛 ${splitList(R.auto.close.bids).length} 个（出价 ${R.auto.close.bids}，同类商品和关联商品暂停）` : ''].filter(Boolean).join('；') || '不建'],
       ['否词库加到', [R.neg.broad && '广泛', R.neg.phrase && '词组', R.neg.exact && '精准', R.neg.auto && '自动'].filter(Boolean).join('、') + ' 活动' + (R.neg.cross ? '；精准词在广泛和词组活动里加否定精准' : '')],
       ['广告 SKU', R.skuMode === 'color' ? `带颜色词的关键词只投对应颜色的变体（${(product.variants || []).filter((v) => v.sku && v.colorWords).map((v) => `${v.colorWords} → ${v.sku}`).join('，')}），其余投全部变体` : '每个广告组投全部变体：' + (product.variants || []).map((v) => v.sku).filter(Boolean).join('、')], [],
+      ['批量上传文件的格式'],
+      ['表格', meta.layoutText || '和后台“下载批量操作模板”一样：6 张表（广告组合、商品推广活动、展示型推广活动、品牌推广活动、品牌推广多个广告组广告活动、RAS Campaigns），表头一字不差；活动都在“商品推广活动”表，其余 5 张只有表头'],
+      ['单元格写法', meta.wordsText || '中文（商品推广 / 广告活动 / 创建），和后台下载的批量表一样'],
+      ...(meta.guessText ? [['要留意', meta.guessText]] : []), [],
       ['上传步骤'],
       ['1', '打开广告后台 → 批量操作（Bulk operations）→ 上传，选“批量上传文件”这个 xlsx。'],
       ['2', '等处理完成，下载处理结果。结果文件最右边几列写着每行是否成功，有错误的行按提示改。'],
@@ -905,7 +1080,7 @@ const BK = (() => {
 
   return {
     clean, num, str, splitList, parseDate, toks, MATCHES, MCN, CATS, SHORT, NOLAUNCH, launchable, shortOf, catRule, catsOf, SPLITS, SPLIT_CN, STRATEGY, STRATEGY_CN, PLACE, PLACE_CN, AUTO_EXPR, AUTO_CN, COLS,
-    DEFAULT_RULES, DEFAULT_TEMPLATE, mergeRules, fill, parseKeywordTable, parseGroupTable, parseAny, parseBulk, existingFor, learnTemplate, build, bulkAoa, explain, normMatch, normEntity,
+    DEFAULT_RULES, DEFAULT_TEMPLATE, DEFAULT_LAYOUT, BOOK, WORDS, mergeRules, fill, parseKeywordTable, parseGroupTable, parseAny, parseBulk, existingFor, learnTemplate, learnLayout, build, bulkAoa, bulkBook, wordsPreview, writeBook, NEED, layoutLang, explain, normMatch, normEntity, matchKey, stateKey, entityOf, headKeys,
   };
 })();
 if (typeof module !== 'undefined') module.exports = BK;
@@ -1039,7 +1214,7 @@ const RV = (() => {
   }
   function normPlacement(v) {
     const s = lc(v);
-    if (/顶部|top/.test(s)) return 'top';
+    if (/顶部|首页首位|top/.test(s)) return 'top';
     if (/其余|rest|other on/.test(s)) return 'rest';
     if (/商品页面|product page|detail/.test(s)) return 'product';
     if (/站外|off/.test(s)) return 'off';
@@ -1051,7 +1226,7 @@ const RV = (() => {
     const s = lc(v);
     if (!s) return '';
     if (/business|企业/.test(s)) return 'biz';
-    if (/顶部|top/.test(s)) return 'top';
+    if (/顶部|首页首位|top/.test(s)) return 'top';     // a Chinese download writes 广告位：搜索结果首页首位
     if (/其余|rest/.test(s)) return 'rest';
     if (/商品页|product/.test(s)) return 'product';
     return '';
@@ -1111,7 +1286,7 @@ const RV = (() => {
   const tkey = (c, g, t, m) => [lc(c), lc(g), normTerm(t), m || ''].join('|');
   const gkey = (c, g) => [lc(c), lc(g)].join('|');
   const ckey = (c) => lc(c);
-  const ST = (v) => { const s = lc(v); return /pause|暂停/.test(s) ? 'paused' : /archiv|归档/.test(s) ? 'archived' : s ? 'enabled' : ''; };
+  const ST = (v) => { const s = lc(v); return /pause|暂停/.test(s) ? 'paused' : /archiv|归档|存档|终止/.test(s) ? 'archived' : s ? 'enabled' : ''; };
   /**
    * A parsed bulk file (BK.parseBulk) → the campaigns, ad groups and targets in it.
    * kind 'create' = a file made to create campaigns (this workbench's builder); 'download' = downloaded from the console, with real ids.
@@ -1121,7 +1296,7 @@ const RV = (() => {
     const cName = new Map(), gName = new Map();
     let real = 0, creates = 0, start = null, anyPlace = false;
     for (const o of bk.rows) {
-      if (/create/i.test(str(o.op))) creates++;
+      if (/create|创建/i.test(str(o.op))) creates++;
       if (isRealId(o.campaignId)) real++;
       const cn = str(o.campaignName || o.campaignNameInfo), gn = str(o.adGroupName || o.adGroupNameInfo);
       if (o.campaignId && cn) cName.set(str(o.campaignId), cn);
@@ -3107,7 +3282,7 @@ function pAuto() {
     <p class="row"><button class="btn green" data-act="pick">选择报表文件</button><span class="note">一次可以选好几个，也能直接拖到页面上</span></p>
     <ol class="steps">
       <li><b>报告</b>：广告后台下载商品推广的搜索词、投放、广告位或广告活动报告，<b>时间单位选"每日"</b>，一次拉 30～60 天。</li>
-      <li><b>后台批量表</b>：每次在后台调完下载一份拖进来，改过的出价、预算、广告位会自动记进调整记录。</li>
+      <li><b>后台批量表</b>：每次在后台调完下载一份拖进来，改过的出价、预算、广告位、开关会自动记进调整记录。下载时“投放和关键词筛选条件”别只选“已启用”，不然暂停的词不在表里，记不到。</li>
       <li>同一段日期再导入会覆盖旧的，不会重复算。</li>
       <li>原始报表只存在这台电脑上，传到云端的只有每天的汇总和效果结论，手机上也能看。</li></ol>
     ${(S.impMsg || []).map((m) => `<div class="parsed">${esc(m)}</div>`).join('')}</div>
